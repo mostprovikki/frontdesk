@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Frontdesk">
+<title>Frontdesk</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="system.css">
+<style>
+  /* Page-only layout. Every colour comes from a system.css token. */
+  .phone { max-width: 560px; padding: 14px 14px calc(44px + env(safe-area-inset-bottom)); }
+  .phone .sect { margin-top: 20px; }
+  .phone .btn { height: 44px; padding: 0 18px; }   /* a thumb needs more than the pointer-sized 34px */
+  .phone select { height: 44px; }
+  .phone .rowline { flex-wrap: wrap; }
+  .phone textarea {
+    width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px;
+    padding: 11px 12px; font: inherit; color: var(--ink); background: var(--surface); min-height: 72px; resize: vertical;
+  }
+  .phone input[type="text"] {
+    width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px;
+    padding: 11px 12px; font: inherit; color: var(--ink); background: var(--surface);
+  }
+  .phone textarea:focus, .phone input[type="text"]:focus { outline: 2px solid var(--info); outline-offset: 1px; }
+  .detail { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #muteState { margin: 0; }
+  .snippet { max-height: 340px; overflow-y: auto; }
+  .siderow { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .cell { min-width: 0; }
+  .cell__l1, .cell__l2 { overflow-wrap: anywhere; }
+  .item--target { outline: 2px solid var(--info); outline-offset: 2px; }
+  .count { color: var(--ink-2); font-weight: 500; }
+  .setup { margin-top: 26px; }
+  .setup summary { cursor: pointer; padding: 10px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header class="appbar">
+  <h1 class="appbar__brand">Frontdesk</h1>
+  <span class="appbar__spacer"></span>
+  <span id="conn" class="state state--muted"><span class="state__dot"></span><span id="connText">Connecting</span></span>
+</header>
+
+<main class="shell phone">
+  <div id="alert" hidden class="banner banner--bad" role="alert">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5" stroke-linecap="round"/><circle cx="12" cy="16.4" r=".6" fill="currentColor"/></svg>
+    <div id="alertText"></div>
+  </div>
+  <div id="watchAlert" hidden class="banner banner--bad" role="status"></div>
+
+  <section id="loadView">
+    <div class="rowline" style="margin-top:18px"><span class="spin"></span><span class="t-meta">Loading what the laptop last reported</span></div>
+  </section>
+
+  <section id="pairView" hidden>
+    <div class="sect">
+      <h2 class="sect__t">Pair this phone</h2>
+      <div class="card"><div class="card__body stack">
+        <p class="t-body">Type the 6-digit code from the laptop. Get one there with: frontdesk pair. A code works once and lasts 10 minutes.</p>
+        <input id="pairCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Pairing code">
+        <div class="rowline"><button id="pairBtn" class="btn btn--primary">Pair</button><span id="pairNote" class="t-meta"></span></div>
+      </div></div>
+    </div>
+  </section>
+
+  <section id="mainView" hidden>
+    <div class="sect">
+      <h2 class="sect__t">Needs you <span id="needCount" class="mono count"></span></h2>
+      <div id="items" class="stack"></div>
+    </div>
+
+    <div class="sect" id="noticesSect" hidden>
+      <h2 class="sect__t">Notices <span id="noticeCount" class="mono count"></span></h2>
+      <div id="notices" class="stack"></div>
+    </div>
+
+    <div class="sect">
+      <h2 class="sect__t">Sessions <span id="sessCount" class="mono count"></span></h2>
+      <div id="sessions"></div>
+    </div>
+
+    <div class="sect">
+      <h2 class="sect__t">Nudge</h2>
+      <div class="card"><div class="card__body stack">
+        <select id="nudgeTarget" aria-label="Session to reply to"></select>
+        <textarea id="nudgeText" maxlength="2000" placeholder="One short reply, for example: keep the old API name" aria-label="Reply to the session"></textarea>
+        <div class="rowline"><button id="nudgeSend" class="btn btn--primary">Send the reply</button><span id="nudgeNote" class="t-meta"></span></div>
+      </div></div>
+    </div>
+
+    <div class="sect" id="projectsSect">
+      <h2 class="sect__t">Projects <span id="projCount" class="mono count"></span></h2>
+      <div id="projects"></div>
+      <div id="waiting" style="margin-top:8px"></div>
+      <div id="usage" class="t-meta" style="margin-top:8px"></div>
+    </div>
+
+    <div class="sect">
+      <h2 class="sect__t">Pushes</h2>
+      <div class="card"><div class="card__body stack">
+        <p id="muteState" class="t-body"></p>
+        <div class="rowline">
+          <button id="muteHour" class="btn">Mute 1 hour</button>
+          <button id="muteMorning" class="btn">Mute until 07:00</button>
+          <button id="muteResume" class="btn">Resume pushes</button>
+        </div>
+        <span id="muteNote" class="t-meta"></span>
+      </div></div>
+    </div>
+
+    <div class="sect" id="recentSect" hidden>
+      <h2 class="sect__t">Answered</h2>
+      <div class="card" id="recent"></div>
+    </div>
+
+    <details class="setup">
+      <summary class="t-meta">This phone</summary>
+      <div class="card"><div class="card__body stack">
+        <p class="t-body">This phone holds a token for the relay at <span class="mono" id="origin"></span>. Removing it means pairing again.</p>
+        <div class="rowline"><button id="unpair" class="btn btn--ghost">Remove the token from this phone</button></div>
+      </div></div>
+    </details>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const KEY = 'frontdeskToken';
+  let token = localStorage.getItem(KEY) || '';
+  let lastOk = null, busy = false, scrolled = false;
+  const sent = new Map(); // item id -> what this page sent, kept across refreshes
+
+  const h = (tag, attrs = {}, ...kids) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'class') el.className = v; else if (k === 'text') el.textContent = v; else el.setAttribute(k, v);
+    }
+    for (const kid of kids) if (kid != null) el.append(kid);
+    return el;
+  };
+  const hms = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const hm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const ago = (ms, now) => {
+    if (!ms) return '';
+    const s = Math.max(0, Math.round((now - ms) / 1000));
+    if (s < 60) return `${s} s`;
+    const m = Math.round(s / 60);
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  };
+  const stateEl = (cls, word) => h('span', { class: `state state--${cls}` }, h('span', { class: 'state__dot' }), word);
+  const show = (id, on) => { $(id).hidden = !on; };
+  const view = (name) => { for (const v of ['loadView', 'pairView', 'mainView']) show(v, v === name); };
+  const conn = (cls, text) => { $('conn').className = `state state--${cls}`; $('connText').textContent = text; };
+  const blank = (title, text) => h('div', { class: 'blank' }, h('div', {}, h('h4', { text: title }), h('p', { text })));
+
+  const api = (method, path, body) => fetch(path, {
+    method,
+    headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  // Gives the relay's number for the answer, or 0 when it was not sent. The broker's result for
+  // that number arrives with a later snapshot (data.answers).
+  async function post(body, note) {
+    try {
+      const res = await api('POST', '/api/answer', body);
+      if (res.status === 202) {
+        note.textContent = `Sent at ${hms(Date.now())}. The laptop acts on it within seconds.`;
+        return (await res.json()).seq || 1;
+      }
+      note.textContent = res.status === 401 ? 'Not sent: this phone is no longer paired.' : `Not sent: the relay answered ${res.status}.`;
+    } catch { note.textContent = 'Not sent: the relay cannot be reached. Try again.'; }
+    return 0;
+  }
+  const resultOf = (data, seq) => (data.answers || []).find((a) => a.seq === seq);
+  let nudgeSeq = 0;
+  const agentSeqs = new Map();
+
+  // ---- items ------------------------------------------------------------------------------
+  const KIND = { dialog: 'Permission dialog', turn: 'Finished turn', bead: 'Handed-back bead', run: 'Failed run', note: 'From the laptop' };
+  const LABEL = { 'dialog.allow': 'Allow', 'dialog.deny': 'Deny', 'bead.retry': 'Retry now', 'bead.skip': 'Skip', 'run.stop': 'Stop the run' };
+
+  function card(item, now, target) {
+    const note = h('span', { class: 't-meta note' });
+    const body = h('div', { class: 'card__body stack' },
+      h('div', { class: 'cell' },
+        h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: item.title })),
+        h('span', { class: 'cell__l2', text: `${KIND[item.kind] || item.kind} · ${ago(item.created, now)} ago` })));
+    if (item.detail) {
+      body.append(item.kind === 'dialog'
+        ? h('pre', { class: 'snippet', text: item.detail })
+        : h('p', { class: 't-body detail', text: item.detail }));
+    }
+    const el = h('div', { class: 'card' + (item.id === target ? ' item--target' : ''), id: `item-${item.id}` }, body);
+    const lock = () => { for (const b of el.querySelectorAll('button, textarea')) b.disabled = true; };
+    const unlock = () => { for (const b of el.querySelectorAll('button, textarea')) b.disabled = false; };
+
+    if (item.kind === 'turn' && item.actions.includes('session.reply')) {
+      const box = h('textarea', { maxlength: '2000', placeholder: 'Your reply to this session', 'aria-label': 'Reply' });
+      const send = h('button', { class: 'btn btn--primary', text: 'Send' });
+      send.addEventListener('click', async () => {
+        const text = box.value.trim();
+        if (!text) { note.textContent = 'Type a reply first.'; return; }
+        lock();
+        const seq = await post({ id: item.id, code: item.code, action: 'session.reply', text }, note);
+        if (seq) sent.set(item.id, { seq, text: note.textContent }); else unlock();
+      });
+      body.append(box, h('div', { class: 'rowline' }, send));
+    } else if (item.actions.length) {
+      const buttons = item.actions.filter((a) => LABEL[a]).map((action, n) => {
+        const b = h('button', { class: n === 0 ? 'btn btn--primary' : 'btn', text: LABEL[action] });
+        b.addEventListener('click', async () => {
+          lock();
+          note.textContent = `Sending ${LABEL[action].toLowerCase()}`;
+          const seq = await post({ id: item.id, action, code: item.code }, note);
+          if (seq) sent.set(item.id, { seq, text: note.textContent }); else unlock();
+        });
+        return b;
+      });
+      body.append(h('div', { class: 'rowline' }, ...buttons));
+    } else if (item.kind === 'dialog') {
+      body.append(h('p', { class: 't-meta', text: 'This dialog has a shape the laptop cannot read safely, so it is answered at the Mac only.' }));
+    }
+    body.append(note);
+    if (sent.has(item.id)) { lock(); note.textContent = sent.get(item.id).text; }
+    return el;
+  }
+
+  // Notices (a failed run, a note from the laptop) ask nothing of you: they sit apart and are not
+  // counted as needing you.
+  const isNotice = (i) => i.kind !== 'dialog' && i.kind !== 'turn' && !(i.actions || []).length;
+  function renderNotices(data) {
+    const box = $('notices');
+    const notices = (data.items || []).filter(isNotice);
+    show('noticesSect', notices.length > 0);
+    $('noticeCount').textContent = notices.length ? String(notices.length) : '';
+    const keep = new Map([...box.querySelectorAll(':scope > .card')].map((c) => [c.id, c]));
+    box.replaceChildren(...notices.map((item) => keep.get(`item-${item.id}`) || card(item, data.now, '')));
+  }
+
+  // Cards are kept by id between refreshes, so a reply being typed is not lost.
+  function renderItems(data) {
+    const box = $('items');
+    const items = (data.items || []).filter((i) => !isNotice(i));
+    $('needCount').textContent = items.length ? String(items.length) : '';
+    if (!items.length) {
+      const working = (data.agents || []).filter((a) => a.status === 'working').length;
+      box.replaceChildren(blank('Nothing needs you', working
+        ? `${working} session${working === 1 ? ' is' : 's are'} working. A push arrives when one of them needs you.`
+        : 'A push arrives when a session or a LaunchBox run needs you.'));
+      return;
+    }
+    const target = decodeURIComponent((location.hash.match(/item=([^&]+)/) || [])[1] || '');
+    const keep = new Map([...box.querySelectorAll(':scope > .card')].map((c) => [c.id, c]));
+    const next = items.map((item) => keep.get(`item-${item.id}`) || card(item, data.now, target));
+    box.replaceChildren(...next);
+    // An answer the broker refused unlocks its card and says why; one it carried out says so.
+    for (const [id, s] of sent) {
+      const r = resultOf(data, s.seq);
+      const el = $(`item-${id}`);
+      if (!r || !el) continue;
+      const note = el.querySelector('.note');
+      if (r.ok) { note.textContent = `Done at ${hm(r.at)}.`; s.text = note.textContent; continue; }
+      note.textContent = `Not done: ${r.error || `the laptop answered ${r.status}`}.`;
+      for (const b of el.querySelectorAll('button, textarea')) b.disabled = false;
+      sent.delete(id);
+    }
+    const t = target && $(`item-${target}`);
+    if (t && !scrolled) { scrolled = true; setTimeout(() => t.scrollIntoView({ block: 'center' }), 50); }
+  }
+
+  // ---- sessions, projects, nudge -----------------------------------------------------------
+  const SESSION = { idle: ['muted', 'Idle'], working: ['info', 'Working'], blocked: ['warn', 'Blocked'], done: ['ok', 'Done'] };
+  function renderSessions(data) {
+    const box = $('sessions');
+    const agents = data.agents || [];
+    $('sessCount').textContent = agents.length ? String(agents.length) : '';
+    if (!agents.length) {
+      box.replaceChildren(blank('No session in your folders', 'Sessions opened in herdr inside the profile folders show here.'));
+      return;
+    }
+    const c = h('div', { class: 'card' });
+    for (const a of agents) {
+      const [cls, word] = SESSION[a.status] || ['muted', 'Unknown'];
+      c.append(h('div', { class: 'row siderow' },
+        h('span', { class: 'cell' },
+          h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: a.name || a.folder })),
+          h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: a.id }), ` · ${a.folder} · for ${ago(a.sinceMs, data.now)}`)),
+        stateEl(cls, word)));
+    }
+    box.replaceChildren(c);
+  }
+
+  const PROJECT = { active: ['ok', 'Active'], paused: ['muted', 'Paused'], pending: ['muted', 'Pending'] };
+  function renderProjects(data) {
+    const box = $('projects');
+    const projects = data.projects || [];
+    $('projCount').textContent = projects.length ? String(projects.length) : '';
+    if (!projects.length) box.replaceChildren(blank('No LaunchBox project in your folders', 'Projects registered in LaunchBox inside the profile folders show here.'));
+    else {
+      const c = h('div', { class: 'card' });
+      for (const p of projects) {
+        const [cls, word] = PROJECT[p.state] || ['muted', p.state || 'Unknown'];
+        c.append(h('div', { class: 'row siderow' },
+          h('span', { class: 'cell' },
+            h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: p.name })),
+            h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: `${p.running} running · ${p.ready} ready` }))),
+          stateEl(cls, word)));
+      }
+      box.replaceChildren(c);
+    }
+    const waiting = data.waiting || [];
+    $('waiting').replaceChildren(...(waiting.length ? [
+      h('p', { class: 't-meta', text: `${waiting.length} finished bead${waiting.length === 1 ? ' waits' : 's wait'} to be merged at the Mac:` }),
+      h('div', { class: 'card' }, ...waiting.map((w) => h('div', { class: 'row' },
+        h('span', { class: 'cell' },
+          h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: w.title })),
+          h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: w.branch }), ` · ${w.projectName}`))))),
+    ] : []));
+    const u = data.usage;
+    $('usage').textContent = u ? `Claude usage: ${u.fiveHour ?? '?'}% of the 5-hour window, ${u.sevenDay ?? '?'}% of the week.` : '';
+  }
+
+  function renderNudge(data) {
+    const sel = $('nudgeTarget');
+    const open = (data.agents || []).filter((a) => a.status === 'idle' || a.status === 'done');
+    for (const a of data.agents || []) agentSeqs.set(a.id, a.seq);
+    const r = nudgeSeq && resultOf(data, nudgeSeq);
+    if (r) { $('nudgeNote').textContent = r.ok ? `Delivered to the session at ${hm(r.at)}.` : `Not delivered: ${r.error || r.status}.`; nudgeSeq = 0; }
+    const want = sel.value;
+    const opts = open.map((a) => h('option', { value: a.id, text: `${a.name || a.folder} (${a.id}, ${a.status})` }));
+    if (!open.length) opts.unshift(h('option', { value: '', text: 'No session is idle' }));
+    sel.replaceChildren(...opts);
+    if (open.some((a) => a.id === want)) sel.value = want;
+    sel.disabled = !open.length;
+    $('nudgeSend').disabled = !open.length;
+    if (!open.length && !$('nudgeNote').textContent) $('nudgeNote').textContent = 'A reply goes only to a session that is idle or done.';
+  }
+
+  // ---- closed items, mute, warnings --------------------------------------------------------
+  const DONE = { 'dialog.allow': 'Allowed', 'dialog.deny': 'Denied', 'session.reply': 'Replied', 'bead.retry': 'Retried', 'bead.skip': 'Skipped', 'run.stop': 'Stopped' };
+  const CLOSED = {
+    answered: (i) => ['ok', DONE[i.answer] ? `${DONE[i.answer]} from the phone` : 'Answered'],
+    desk: () => ['muted', 'Answered at the desk'],
+    changed: () => ['warn', 'Changed before your answer: nothing was sent'],
+    expired: () => ['muted', 'Expired after a day'],
+    replaced: () => ['muted', 'Replaced by a newer one'],
+  };
+  function renderRecent(data) {
+    const recent = data.recent || [];
+    show('recentSect', recent.length > 0);
+    $('recent').replaceChildren(...recent.map((i) => {
+      const [cls, word] = (CLOSED[i.state] || (() => ['muted', i.state]))(i);
+      return h('div', { class: 'row siderow' },
+        h('span', { class: 'cell' },
+          h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: i.title })),
+          h('span', { class: 'cell__l2' }, stateEl(cls, word))),
+        h('span', { class: 't-meta mono', text: i.closedAt ? hm(i.closedAt) : '' }));
+    }));
+  }
+
+  function renderMute(data) {
+    const now = data.now || Date.now();
+    $('muteState').textContent = data.hold
+      ? 'On hold: no pushes, and LaunchBox starts no new bead. Resume pushes here; LaunchBox resumes from the laptop.'
+      : data.muteUntil && data.muteUntil > now ? `Pushes are muted until ${hm(data.muteUntil)}. Items still show here.`
+        : 'Pushes are on.';
+    if (!data.hold && data.launchboxPause && data.launchboxPause !== 'off') {
+      $('muteState').textContent += ` LaunchBox is paused (${data.launchboxPause}): it starts no new bead until it is resumed at the Mac.`;
+    }
+  }
+
+  function renderWarnings(data) {
+    const parts = [];
+    if (data.herdr === 'down') parts.push('herdr cannot be reached on the laptop: sessions are not watched and no key can be sent.');
+    if (data.launchbox === 'down') parts.push('LaunchBox cannot be reached on the laptop: beads and runs are not watched.');
+    if (data.pushFailingSince) parts.push(`Pushes are failing since ${hm(data.pushFailingSince)}: ${data.pushError || 'unknown error'}. The laptop keeps trying; items still show here.`);
+    $('watchAlert').textContent = parts.join(' ');
+    show('watchAlert', parts.length > 0);
+  }
+
+  async function refresh() {
+    if (busy) return; busy = true;
+    try {
+      if (!token) { view('pairView'); conn('muted', 'Not paired'); return; }
+      const res = await api('GET', '/api/state');
+      if (res.status === 401) { token = ''; localStorage.removeItem(KEY); view('pairView'); conn('muted', 'Not paired'); return; }
+      if (!res.ok) throw new Error(`the relay answered ${res.status}`);
+      const data = await res.json();
+      lastOk = Date.now();
+      if (data.offline) {
+        conn('bad', 'Laptop offline');
+        $('alertText').textContent = data.laptopSeenAt
+          ? `The laptop has not reported since ${hm(data.laptopSeenAt)}. What you see may be out of date; answers wait at the relay until it is back.`
+          : 'The laptop has not reported yet. Start the broker there with: frontdesk run';
+        show('alert', true);
+      } else {
+        conn('ok', `Live ${hms(lastOk)}`);
+        show('alert', false);
+      }
+      renderWarnings(data); renderItems(data); renderNotices(data); renderSessions(data); renderNudge(data);
+      renderProjects(data); renderMute(data); renderRecent(data);
+      view('mainView');
+    } catch {
+      conn('bad', 'Offline');
+      $('alertText').textContent = `The relay cannot be reached${lastOk ? `. The last update was at ${hms(lastOk)}` : ''}. This page tries again every 5 seconds.`;
+      show('alert', true);
+      if (token) view('mainView');
+    } finally { busy = false; }
+  }
+
+  $('nudgeSend').addEventListener('click', async () => {
+    const text = $('nudgeText').value.trim();
+    const agentId = $('nudgeTarget').value;
+    if (!agentId) { $('nudgeNote').textContent = 'Pick a session first.'; return; }
+    if (!text) { $('nudgeNote').textContent = 'Type a reply first.'; return; }
+    $('nudgeSend').disabled = true;
+    const seq = await post({ action: 'session.reply', agentId, agentSeq: agentSeqs.get(agentId), text }, $('nudgeNote'));
+    if (seq) { nudgeSeq = seq; $('nudgeText').value = ''; }
+    $('nudgeSend').disabled = false;
+  });
+
+  const untilSeven = () => {
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 7, 0);
+    if (next <= now) next.setDate(next.getDate() + 1);
+    return Math.min(1440, Math.max(1, Math.ceil((next - now) / 60000)));
+  };
+  const mute = async (body) => { if (await post(body, $('muteNote'))) setTimeout(refresh, 1500); };
+  $('muteHour').addEventListener('click', () => mute({ action: 'policy.mute', minutes: 60 }));
+  $('muteMorning').addEventListener('click', () => mute({ action: 'policy.mute', minutes: untilSeven() }));
+  $('muteResume').addEventListener('click', () => mute({ action: 'policy.resume' }));
+
+  async function pair() {
+    const code = $('pairCode').value.trim();
+    if (!/^\d{6}$/.test(code)) { $('pairNote').textContent = 'The code has 6 digits.'; return; }
+    $('pairBtn').disabled = true; $('pairNote').textContent = 'Pairing';
+    try {
+      const res = await fetch('/api/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
+      if (res.ok) { token = (await res.json()).token; localStorage.setItem(KEY, token); history.replaceState(null, '', location.pathname); $('pairNote').textContent = ''; view('loadView'); await refresh(); }
+      else if (res.status === 410) $('pairNote').textContent = 'That code is used or expired. Get a new one on the laptop: frontdesk pair';
+      else $('pairNote').textContent = 'Wrong code. Five wrong tries cancel the code.';
+    } catch { $('pairNote').textContent = 'The relay cannot be reached.'; }
+    $('pairBtn').disabled = false;
+  }
+  $('pairBtn').addEventListener('click', pair);
+  $('unpair').addEventListener('click', () => { token = ''; localStorage.removeItem(KEY); view('pairView'); conn('muted', 'Not paired'); });
+
+  $('origin').textContent = location.origin;
+  const hashCode = (location.hash.match(/pair=(\d{6})/) || [])[1];
+  if (hashCode && !token) $('pairCode').value = hashCode;
+  refresh();
+  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  window.addEventListener('hashchange', () => { scrolled = false; refresh(); });
+})();
+</script>
+</body>
+</html>

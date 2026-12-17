@@ -1,0 +1,8 @@
+node_modules/
+config.json
+relay/config.json
+relay/data/
+shots/
+.samples-work/
+.live-work/
+.phone-test/
