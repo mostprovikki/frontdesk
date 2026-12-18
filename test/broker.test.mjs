@@ -201,7 +201,8 @@ test('3. answered at the desk later: the item closes as desk', async (t) => {
 test('4. a handed-back bead and a failed run give one push each; skip and retry reach LaunchBox', async (t) => {
   const s = await setup(t);
   await s.at(0, 'launchbox');
-  s.setRows([{ kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId: 'b-1', title: 'Fix the login', runId: 'r1', status: 'fail', reason: 'gates failed: password=hunter2' }]);
+  // Capped (3 hand-backs in a row): pushed (D13). LaunchBox's shape after frontdesk Task 7.
+  s.setRows([{ kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId: 'b-1', title: 'Fix the login', runId: 'r1', status: 'fail', reason: 'gates failed: password=hunter2', capped: true, until: '2026-12-19T10:00:00.000Z' }]);
   s.setRuns([{ id: 'r7', jobId: 'nightly-backup', status: 'timeout', beadOutcome: null }]);
   await s.at(30_000, 'launchbox');
   assert.equal(s.pushes.length, 2);
@@ -218,7 +219,7 @@ test('4. a handed-back bead and a failed run give one push each; skip and retry 
   await s.broker.tick('relay');
   assert.ok(s.lbFake.requests.some((r) => r.method === 'POST' && r.path === '/api/v2/projects/p1/beads/b-1/hold'));
 
-  s.setRows([{ kind: 'stranded', projectId: 'p1', projectName: 'notes-site', beadId: 'b-1', title: 'Fix the login', runId: 'r2', reason: 'no marker' }]);
+  s.setRows([{ kind: 'stranded', projectId: 'p1', projectName: 'notes-site', beadId: 'b-1', title: 'Fix the login', runId: 'r2', reason: 'no marker', capped: false, until: null }]);
   await s.at(30_000, 'launchbox');
   const again = openItems(s).find((i) => i.kind === 'bead');
   await s.answer({ id: again.id, action: 'bead.retry', code: again.code });
@@ -718,4 +719,32 @@ test('a finished bead is a low notice for the digest, and the snapshot lists wha
   s.setWaiting([]);
   await s.at(30_000, 'launchbox');
   assert.ok(!openItems(s).some((i) => i.kind === 'bead'), 'merged at the Mac: the notice closes');
+});
+
+test('an uncapped hand-back shows on the page and is never pushed (D13)', async (t) => {
+  const s = await setup(t);
+  await s.at(0, 'launchbox');
+  s.setRows([{ kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId: 'b-3', title: 'Tidy', runId: 'r3', status: 'fail', reason: 'gates failed', capped: false, until: null }]);
+  await s.at(30_000, 'launchbox');
+  await s.at(200_000, 'minute');
+  const bead = openItems(s).find((i) => i.kind === 'bead');
+  assert.ok(bead, 'the card is on the page');
+  assert.equal(s.pushes.length, 0, 'LaunchBox retries it by itself within a minute');
+});
+
+test('a hand-back that moves into a waiting row keeps its card (w47)', async (t) => {
+  const s = await setup(t);
+  await s.at(0, 'launchbox');
+  const hb = { kind: 'handed-back', runId: 'r4', finishedAt: '2026-12-17T10:00:00Z', status: 'fail', reason: 'gates red on main', capped: true, until: '2026-12-19T10:00:00.000Z' };
+  s.setRows([{ projectId: 'p1', projectName: 'notes-site', beadId: 'b-4', title: 'Fix b-4', ...hb }]);
+  await s.at(30_000, 'launchbox');
+  const card = openItems(s).find((i) => i.kind === 'bead');
+  assert.ok(card);
+  s.setRows([]);
+  s.setWaiting([{ projectId: 'p1', projectName: 'notes-site', branch: 'scheduler/p1-abc--b-4', beadId: 'b-4', title: 'Fix b-4', handedBack: hb }]);
+  await s.at(30_000, 'launchbox');
+  assert.equal(s.items.get(card.id).state, 'open', 'still handed back, now also waiting to merge');
+  s.restart();
+  await s.at(30_000, 'launchbox');
+  assert.equal(s.items.get(card.id).state, 'open', 'and after a broker restart');
 });

@@ -21,7 +21,14 @@ async function setup(t) {
   return { fake, lb, watcher, setRows: (h) => { handedBack = h; }, setRuns: (r) => { runs = r; }, setWaiting: (w) => { waiting = w; } };
 }
 
-const row = (beadId, extra = {}) => ({ kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId, title: `Fix ${beadId}`, runId: `r-${beadId}`, finishedAt: '2026-12-17T10:00:00Z', status: 'fail', reason: 'gates failed', ...extra });
+// LaunchBox's shapes (lib/inbox.js after w47 and frontdesk Task 7): a handed-back row carries
+// capped/until; a bead that also waits to merge sits once, under waiting, with its hand-back
+// inside the waiting row.
+const row = (beadId, extra = {}) => ({ kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId, title: `Fix ${beadId}`, runId: `r-${beadId}`, finishedAt: '2026-12-17T10:00:00Z', status: 'fail', reason: 'gates failed', capped: false, until: null, ...extra });
+const waitRow = (beadId, handedBack = null) => ({
+  projectId: 'p1', projectName: 'notes-site', branch: `scheduler/p1-abc--${beadId}`, beadId, title: `Fix ${beadId}`,
+  ...(handedBack ? { handedBack: { kind: 'handed-back', runId: `r-${beadId}`, finishedAt: '2026-12-17T10:00:00Z', status: 'fail', reason: 'gates red on main', capped: false, until: null, ...handedBack } } : {}),
+});
 const run = (id, status, beadOutcome = null) => ({ id, jobId: 'nightly-backup', status, startedAt: 1, finishedAt: 2, exitCode: 1, beadOutcome });
 
 test('the first tick reports nothing that was already there', async (t) => {
@@ -39,7 +46,7 @@ test('a new handed-back row gives one bead event', async (t) => {
   const evs = await s.watcher.tick();
   assert.deepEqual(evs, [{
     type: 'bead', key: 'bead:p1:b-2:r-b-2', projectId: 'p1', projectName: 'notes-site', beadId: 'b-2', runId: 'r-b-2',
-    title: 'Fix b-2', kind: 'stranded', reason: 'no completion marker',
+    title: 'Fix b-2', kind: 'stranded', reason: 'no completion marker', capped: false, until: null,
   }]);
   assert.deepEqual(await s.watcher.tick(), []);
 });
@@ -117,4 +124,49 @@ test('a branch that starts waiting to be merged gives a finished event; merged, 
   assert.ok(s.watcher.keys().has('merge:p1:bead/b-3'));
   s.setWaiting([]);
   assert.deepEqual(await s.watcher.tick(), [{ type: 'gone', key: 'merge:p1:bead/b-3' }]);
+});
+
+test('a bead event says whether the hand-back is capped, and until when', async (t) => {
+  const s = await setup(t);
+  await s.watcher.tick();
+  s.setRows([row('b-6', { capped: true, until: '2026-12-19T10:00:00.000Z' })]);
+  const [ev] = await s.watcher.tick();
+  assert.equal(ev.capped, true);
+  assert.equal(ev.until, '2026-12-19T10:00:00.000Z');
+});
+
+test('an older LaunchBox that says nothing about the cap gives capped null', async (t) => {
+  const s = await setup(t);
+  await s.watcher.tick();
+  const { capped, until, ...old } = row('b-7');
+  s.setRows([old]);
+  const [ev] = await s.watcher.tick();
+  assert.equal(ev.capped, null);
+  assert.equal(ev.until, null);
+});
+
+test('a hand-back inside a waiting row gives a bead event beside the finished one (w47)', async (t) => {
+  const s = await setup(t);
+  await s.watcher.tick();
+  s.setWaiting([waitRow('b-5', { capped: true, until: '2026-12-19T10:00:00.000Z' })]);
+  const evs = await s.watcher.tick();
+  assert.deepEqual(evs.map((e) => e.type).sort(), ['bead', 'finished']);
+  const bead = evs.find((e) => e.type === 'bead');
+  assert.deepEqual(bead, {
+    type: 'bead', key: 'bead:p1:b-5:r-b-5', projectId: 'p1', projectName: 'notes-site', beadId: 'b-5', runId: 'r-b-5',
+    title: 'Fix b-5', kind: 'handed-back', reason: 'gates red on main', capped: true, until: '2026-12-19T10:00:00.000Z',
+  });
+  assert.deepEqual(await s.watcher.tick(), []);
+});
+
+test('a hand-back that moves into a waiting row keeps its key: no gone (w47 at a LaunchBox restart)', async (t) => {
+  const s = await setup(t);
+  await s.watcher.tick();
+  s.setRows([row('b-8')]);
+  await s.watcher.tick();
+  s.setRows([]);
+  s.setWaiting([waitRow('b-8', {})]);
+  const evs = await s.watcher.tick();
+  assert.equal(evs.filter((e) => e.type === 'gone').length, 0, JSON.stringify(evs));
+  assert.ok(s.watcher.keys().has('bead:p1:b-8:r-b-8'));
 });

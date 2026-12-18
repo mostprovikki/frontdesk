@@ -4,6 +4,7 @@
 import { inProfile } from './config.mjs';
 import { parseDialog } from './dialog.mjs';
 import { MAX_PROMPT } from './herdr.mjs';
+import { handBacks } from './watch-launchbox.mjs';
 
 export const ACTIONS = Object.freeze([
   'dialog.allow', 'dialog.deny', 'session.reply', 'bead.retry', 'bead.skip', 'run.stop', 'policy.mute', 'policy.resume',
@@ -91,7 +92,7 @@ export function createActions({ herdr, lb, items, cfg, mute, audit, now = Date.n
       if (wanted === 'bead') {
         // The guard: the bead is still handed back, from the same run, just before acting.
         const inbox = await lb.inbox();
-        const still = (inbox?.handedBack || []).some((r) => r.projectId === src.projectId && r.beadId === src.beadId && (r.runId ?? null) === (src.runId ?? null));
+        const still = handBacks(inbox).some((r) => r.projectId === src.projectId && r.beadId === src.beadId && (r.runId ?? null) === (src.runId ?? null));
         if (!still) {
           items.close(item.id, 'changed', { action, ok: false });
           return res(false, 409, 'the bead is no longer handed back');

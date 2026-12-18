@@ -115,3 +115,14 @@ test('loadPolicy reports unknown keys and bad values', (t) => {
   assert.ok(warnings.some((w) => /deskIdleSec/.test(w)));
   assert.ok(warnings.some((w) => /classes\.run/.test(w)));
 });
+
+test('an uncapped hand-back stays on the page: no push, no digest, even after a mute (D13)', () => {
+  const quiet = item('bead', { source: { type: 'launchbox', handBack: 'handed-back', capped: false } });
+  assert.equal(decide(quiet, ctx(), P), 'page');
+  assert.equal(decide(quiet, ctx({ muteUntilMs: NOW + 1 }), P), 'page');
+  // Pushed as before: capped, stranded, a LaunchBox that does not say, a finished bead.
+  assert.equal(decide(item('bead', { source: { handBack: 'handed-back', capped: true } }), ctx(), P), 'push');
+  assert.equal(decide(item('bead', { source: { handBack: 'stranded', capped: false } }), ctx(), P), 'push');
+  assert.equal(decide(item('bead', { source: { handBack: 'handed-back', capped: null } }), ctx(), P), 'push');
+  assert.equal(decide(item('bead', { source: { finished: true } }), ctx(), P), 'digest');
+});

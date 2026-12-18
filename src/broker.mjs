@@ -43,10 +43,11 @@ export function createBroker({
   const pushTimes = [];
   const answers = [];
   let moreSentAt = -Infinity;
-  // What the broker decided about each open item: new, waiting, pushed, digest, collapsed, silent.
+  // What the broker decided about each open item: new, waiting, pushed, digest, collapsed, silent,
+  // page (shown, never pushed).
   // Items already open when the broker starts were handled by an earlier run: no push again.
   // Kept on each item, so a push still waiting (desk delay, digest, mute) survives a restart.
-  const RESUME = { new: 'new', waiting: 'new', digest: 'digest', collapsed: 'collapsed', silent: 'silent', pushed: 'pushed' };
+  const RESUME = { new: 'new', waiting: 'new', digest: 'digest', collapsed: 'collapsed', silent: 'silent', pushed: 'pushed', page: 'page' };
   const pushState = new Map(items.listOpen().map((i) => [i.id, RESUME[i.push] || 'pushed']));
   const setPush = (id, st) => { pushState.set(id, st); items.setPush?.(id, st); };
   const busy = new Set();
@@ -120,7 +121,8 @@ export function createBroker({
         continue;
       }
       openItem({
-        key: ev.key, kind: 'bead', source: { type: 'launchbox', projectId: ev.projectId, beadId: ev.beadId, runId: ev.runId },
+        key: ev.key, kind: 'bead',
+        source: { type: 'launchbox', projectId: ev.projectId, beadId: ev.beadId, runId: ev.runId, handBack: ev.kind ?? null, capped: ev.capped ?? null },
         title: text(`Handed back: ${ev.title}`), detail: text(ev.reason || ''), actions: ['bead.retry', 'bead.skip'], cls: classify({ kind: 'bead', source: {} }, policy),
       });
     }
@@ -216,6 +218,7 @@ export function createBroker({
         else if (d === 'wait') setPush(item.id, 'waiting');
         else if (d === 'digest') setPush(item.id, 'digest');
         else if (d === 'collapse') setPush(item.id, 'collapsed');
+        else if (d === 'page') setPush(item.id, 'page');
         else setPush(item.id, 'silent');
       }
     }

@@ -56,7 +56,12 @@ export function classify(item, policy = DEFAULT_POLICY) {
 
 // push: send now. digest: keep for the next digest. wait: the owner is at the desk; ask again
 // later. collapse: over the hourly limit; count it in one "more items" push. silent: muted.
+// page: shown on the page, never pushed (D13).
 export function decide(item, { nowMs, idleSec, pushesLastHour, muteUntilMs }, policy = DEFAULT_POLICY) {
+  // D13 (owner, 2026-12-18): LaunchBox retries an uncapped hand-back by itself within a minute,
+  // so a push for it goes stale. It stays on the page only. A capped or stranded one, or one from
+  // a LaunchBox that does not say (capped null), is pushed as before.
+  if (item.kind === 'bead' && item.source?.handBack === 'handed-back' && item.source?.capped === false) return 'page';
   if (muteUntilMs > nowMs) return 'silent';
   const cls = item.cls || classify(item, policy);
   if (cls === 'low') return 'digest';

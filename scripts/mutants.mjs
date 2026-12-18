@@ -30,6 +30,14 @@ const MUTANTS = [
     find: "if (item.state !== 'open') return { ok: false, status: 409", to: "if (false) return { ok: false, status: 409" },
   { name: 'watch-herdr: an agent outside the profile is kept', file: 'src/watch-herdr.mjs',
     find: 'a && a.id && inProfile(cfg, a.cwd)', to: 'a && a.id' },
+  { name: 'watch-launchbox: a hand-back inside a waiting row is not read (w47)', file: 'src/watch-launchbox.mjs',
+    find: 'for (const w of inbox?.waiting || []) {\n    const h = w?.handedBack;', to: 'for (const w of []) {\n    const h = w?.handedBack;' },
+  { name: 'watch-launchbox: an unknown cap reads as uncapped', file: 'src/watch-launchbox.mjs',
+    find: "capped: typeof r.capped === 'boolean' ? r.capped : null", to: 'capped: !!r.capped' },
+  { name: 'policy: an uncapped hand-back is pushed (D13)', file: 'src/policy.mjs',
+    find: "item.source?.capped === false) return 'page';", to: "item.source?.capped === false) return 'push';" },
+  { name: 'policy: a capped hand-back is kept off the push (D13)', file: 'src/policy.mjs',
+    find: "item.source?.capped === false) return 'page';", to: "item.source?.capped !== null) return 'page';" },
 ];
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');

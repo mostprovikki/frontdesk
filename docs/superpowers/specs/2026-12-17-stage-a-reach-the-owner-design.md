@@ -163,6 +163,9 @@ its source no longer needs the owner ("answered at the desk"), or when it expire
 - Classes: `urgent`, `normal`, `low`.
   - Dialog, handed-back bead, failed run, turn ended with a question: `normal`.
   - Turn ended without a question, finished bead: `low`.
+  - A hand-back LaunchBox will retry by itself (not capped, not stranded) is shown on the page
+    and never pushed, not even in the digest (owner, 2026-12-18, D13 of the LaunchBox changes
+    plan). A capped or stranded one is pushed as `normal`.
 - `normal` goes at once. `low` goes into a digest at fixed times (default 13:00 and 19:00).
 - At the desk: if the Mac had keyboard or pointer input in the last 60 seconds (the system's
   idle time, read with `ioreg`), a push waits 2 minutes and is dropped if the item closed meanwhile.
@@ -297,7 +300,7 @@ Kept in the LaunchBox repo, each as its own bead there.
    plus 10 seconds; the page shows the dialog; Allow runs the tool and Deny refuses it.
 2. If the dialog changed between the push and the tap, the tap is refused and the page says so.
 3. A dialog answered at the desk within the grace sends no push; one answered later closes the item on the page.
-4. A handed-back bead and a failed run each produce one push and offer retry and skip. (Owner, 2026-12-17: a failed run's card is a notice with no buttons, because the run has finished; retrying a run waits for the LaunchBox plan.)
+4. A handed-back bead and a failed run each produce one push and offer retry and skip. (Owner, 2026-12-18, D13: only a capped or stranded hand-back is pushed; one LaunchBox will retry by itself shows on the page only.) (Owner, 2026-12-17: a failed run's card is a notice with no buttons, because the run has finished; retrying a run waits for the LaunchBox plan.)
 5. A session outside `~/mydevelopment` never appears on the page or in a push.
 6. A muted profile stays silent, and a `low` item appears only in the digest.
 7. A reply typed on the page arrives in the chosen idle session, and is refused for a working or blocked one.

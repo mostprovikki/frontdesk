@@ -391,3 +391,16 @@ test('bead actions are refused when the bead is no longer handed back', async (t
   }
   assert.ok(!s.lbFake.requests.some((q) => q.method === 'POST'), 'nothing was asked of LaunchBox');
 });
+
+test('the bead guard finds a hand-back inside a waiting row (w47)', async (t) => {
+  const s = await setup(t);
+  s.lbFake.set('GET /api/v2/inbox', { body: inboxBody([], [{
+    projectId: 'p1', projectName: 'p', branch: 'scheduler/p1-abc--b-1', beadId: 'b-1', title: 'Fix',
+    handedBack: { kind: 'handed-back', runId: 'r1', finishedAt: '2026-12-17T10:00:00Z', status: 'fail', reason: 'gates failed', capped: false, until: null },
+  }]) });
+  s.lbFake.set('POST /api/v2/projects/p1/beads/b-1/hold', { body: { ok: true } });
+  const it = s.beadItem();
+  const r = await s.actions.perform({ id: it.id, code: it.code, action: 'bead.skip' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(s.items.get(it.id).state, 'answered');
+});
