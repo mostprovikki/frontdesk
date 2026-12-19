@@ -28,6 +28,13 @@
   #muteState { margin: 0; }
   .snippet { max-height: 340px; overflow-y: auto; }
   .siderow { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  /* A project row: name and counts on the left; its state, then its one action, on the right. */
+  .projrow { align-items: start; row-gap: 8px; }
+  .projrow__side { display: grid; justify-items: end; gap: 8px; }
+  .projrow .cell__l2 { row-gap: 2px; }
+  .projrow__n { white-space: nowrap; }
+  .projrow__note { grid-column: 1 / -1; }
+  .projrow__note:empty { display: none; }
   .cell { min-width: 0; }
   .cell__l1, .cell__l2 { overflow-wrap: anywhere; }
   .item--target { outline: 2px solid var(--info); outline-offset: 2px; }
@@ -265,7 +272,7 @@
       if (!r || !el) continue;
       const note = el.querySelector('.note');
       if (r.ok) { note.textContent = `Done at ${hm(r.at)}.`; s.text = note.textContent; continue; }
-      note.textContent = `Not done: ${r.error || `the laptop answered ${r.status}`}.`;
+      note.textContent = `Not done: ${localTimes(r.error, data.now) || `the laptop answered ${r.status}`}.`;
       for (const b of el.querySelectorAll('button, textarea')) b.disabled = false;
       sent.delete(id);
     }
@@ -295,7 +302,79 @@
     box.replaceChildren(c);
   }
 
-  const PROJECT = { active: ['ok', 'Active'], paused: ['muted', 'Paused'], pending: ['muted', 'Pending'] };
+  const PROJECT = { active: ['ok', 'Active'], paused: ['muted', 'Paused'], pending: ['muted', 'Pending'], error: ['bad', 'Error'] };
+
+  // ---- project rows: Hold and Lift hold -----------------------------------------------------
+  // A hold stops new beads only; a bead that is running goes on, so a held row keeps its counts.
+  // Rows are rebuilt with every snapshot, so what this page did to a project is kept here, by id.
+  const ARMED = 'Hold: only the Mac can lift it';
+  const projSent = new Map(); // project id -> the relay's number for an answer on its way
+  const projNote = new Map(); // project id -> the last line said about it
+  let armed = null;           // { id, timer }: a one-way Hold waiting for its second tap
+  const disarm = () => {
+    if (!armed) return;
+    clearTimeout(armed.timer);
+    const b = document.querySelector(`#projects button[data-hold="${CSS.escape(armed.id)}"]`);
+    if (b) b.textContent = 'Hold';
+    armed = null;
+  };
+  // A tap on any other button takes the armed Hold back.
+  document.addEventListener('click', (e) => {
+    const b = e.target instanceof Element ? e.target.closest('button') : null;
+    if (armed && b && b.dataset.hold !== armed.id) disarm();
+  }, true);
+  const since = (iso, now) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    if (d.toDateString() === new Date(now || Date.now()).toDateString()) return hm(d.getTime());
+    return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${hm(d.getTime())}`;
+  };
+
+  // LaunchBox writes its times in UTC ("on hold since 2026-12-18T20:24:00.000Z"). A refusal shows
+  // them in the phone's own time, the way the row does.
+  const localTimes = (text, now) => String(text || '').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z/g, (iso) => since(iso, now));
+
+  function projectRow(p, data) {
+    const held = typeof p.heldAt === 'string' && p.heldAt !== '';
+    const [cls, word] = held ? ['muted', `Held since ${since(p.heldAt, data.now)}`] : (PROJECT[p.state] || ['muted', p.state || 'Unknown']);
+    const note = h('span', { class: 't-meta note projrow__note', text: projNote.get(p.id) || '' });
+    const side = h('span', { class: 'projrow__side' }, stateEl(cls, word));
+    const send = async (btn, body) => {
+      btn.disabled = true;
+      const seq = await post(body, note);
+      projNote.set(p.id, note.textContent);
+      if (seq) projSent.set(p.id, seq); else btn.disabled = false;
+    };
+    let btn = null;
+    if (held && p.phoneMayUnhold === true) {
+      btn = h('button', { class: 'btn', text: 'Lift hold' });
+      // The hold time goes back exactly as it came: the laptop compares the two strings.
+      btn.addEventListener('click', () => send(btn, { action: 'project.unhold', projectId: p.id, heldAt: p.heldAt }));
+    } else if (held) {
+      side.append(h('span', { class: 't-meta', text: 'Lift at the Mac' }));
+    } else if (p.state === 'active' || p.state === 'error') {
+      const oneWay = p.phoneMayUnhold !== true; // only the Mac could lift it, so it takes a second tap
+      btn = h('button', { class: 'btn', text: armed && armed.id === p.id ? ARMED : 'Hold', 'data-hold': p.id, 'data-taps': oneWay ? '2' : '1' });
+      btn.addEventListener('click', () => {
+        if (oneWay && !(armed && armed.id === p.id)) {
+          disarm();
+          armed = { id: p.id, timer: setTimeout(disarm, 6000) };
+          btn.textContent = ARMED;
+          return;
+        }
+        disarm();
+        send(btn, { action: 'project.hold', projectId: p.id, heldAt: null });
+      });
+    }
+    if (btn) { btn.disabled = projSent.has(p.id); side.append(btn); }
+    const running = `${p.running} ${held && p.running > 0 ? 'still running' : 'running'}`;
+    return h('div', { class: 'row siderow projrow', id: `proj-${p.id}` },
+      h('span', { class: 'cell' },
+        h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: p.name })),
+        // Two parts, so a narrow row breaks after the dot and not inside a count.
+        h('span', { class: 'cell__l2' }, h('span', { class: 'mono projrow__n', text: `${running} · ` }), h('span', { class: 'mono projrow__n', text: `${p.ready} ready` }))),
+      side, note);
+  }
   function renderProjects(data) {
     const box = $('projects');
     const projects = data.projects || [];
@@ -303,13 +382,21 @@
     if (!projects.length) box.replaceChildren(blank('No LaunchBox project in your folders', 'Projects registered in LaunchBox inside the profile folders show here.'));
     else {
       const c = h('div', { class: 'card' });
+      // How an answer this page sent ended: the row says so, and a refusal frees its button.
+      for (const [id, seq] of projSent) {
+        const r = resultOf(data, seq);
+        if (!r) continue;
+        projSent.delete(id);
+        projNote.set(id, r.ok ? `Done at ${hm(r.at)}.` : `Not done: ${localTimes(r.error, data.now) || `the laptop answered ${r.status}`}.`);
+      }
+      // A row that did not change is kept as it is, so a tap that lands during a refresh is not lost.
+      const old = new Map([...box.querySelectorAll('.projrow')].map((el) => [el.id, el]));
       for (const p of projects) {
-        const [cls, word] = PROJECT[p.state] || ['muted', p.state || 'Unknown'];
-        c.append(h('div', { class: 'row siderow' },
-          h('span', { class: 'cell' },
-            h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: p.name })),
-            h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: `${p.running} running · ${p.ready} ready` }))),
-          stateEl(cls, word)));
+        const sig = JSON.stringify([p, p.heldAt ? since(p.heldAt, data.now) : '', projNote.get(p.id) || '', projSent.has(p.id), !!(armed && armed.id === p.id)]);
+        const was = old.get(`proj-${p.id}`);
+        const el = was && was.dataset.sig === sig ? was : projectRow(p, data);
+        el.dataset.sig = sig;
+        c.append(el);
       }
       box.replaceChildren(c);
     }

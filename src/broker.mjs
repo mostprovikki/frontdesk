@@ -123,7 +123,9 @@ export function createBroker({
       openItem({
         key: ev.key, kind: 'bead',
         source: { type: 'launchbox', projectId: ev.projectId, beadId: ev.beadId, runId: ev.runId, handBack: ev.kind ?? null, capped: ev.capped ?? null },
-        title: text(`Handed back: ${ev.title}`), detail: text(ev.reason || ''), actions: ['bead.retry', 'bead.skip'], cls: classify({ kind: 'bead', source: {} }, policy),
+        title: text(`Handed back: ${ev.title}`), detail: text(ev.reason || ''),
+        // Retry now needs the run the owner saw; LaunchBox refuses a stranded bead, which stays a job for the Mac.
+        actions: ev.kind === 'handed-back' && ev.runId ? ['bead.retry', 'bead.skip'] : ['bead.skip'], cls: classify({ kind: 'bead', source: {} }, policy),
       });
     }
   }
@@ -276,7 +278,7 @@ export function createBroker({
       herdr: herdrState,
       launchbox: lbState,
       agents: herdrWatcher.agents(),
-      projects: projects.filter((p) => p.inProfile).map(({ id, name, state: st, running: r, ready }) => ({ id, name, state: st, running: r, ready })),
+      projects: projects.filter((p) => p.inProfile).map(({ id, name, state: st, running: r, ready, heldAt, phoneMayUnhold }) => ({ id, name, state: st, running: r, ready, heldAt, phoneMayUnhold })),
       usage,
       items: items.listOpen().map((i) => ({
         id: i.id, kind: i.kind, title: i.title, detail: i.detail, actions: i.actions, code: i.code, cls: i.cls || classify(i, policy),
@@ -321,7 +323,9 @@ export function createBroker({
       // An answer that waited at the relay too long (lid closed, laptop offline) is not acted on.
       const r = now() - (Number(ev.at) || 0) > ANSWER_MAX_AGE_MS
         ? { ok: false, status: 410, error: 'the answer is older than 10 minutes; answer again if it still applies' }
-        : await actions.perform({ id: ev.id ?? undefined, action: ev.action, code: ev.code, text: ev.text, agentId: ev.agentId ?? undefined, agentSeq: ev.agentSeq ?? undefined, minutes: ev.minutes ?? undefined });
+        : await actions.perform({ id: ev.id ?? undefined, action: ev.action, code: ev.code, text: ev.text, agentId: ev.agentId ?? undefined, agentSeq: ev.agentSeq ?? undefined, minutes: ev.minutes ?? undefined, projectId: ev.projectId ?? undefined, heldAt: ev.heldAt ?? null });
+      // A hold that was set or lifted shows in the very next snapshot, not a LaunchBox tick later.
+      if (r.ok && (ev.action === 'project.hold' || ev.action === 'project.unhold')) await refreshLaunchBox();
       log(`answer ${ev.action}: ${r.status}${r.error ? ` ${r.error}` : ''}`);
       // How each answer ended goes into the snapshot, so the page can say so.
       answers.push({ seq: ev.seq, ok: r.ok, status: r.status, error: r.error ?? null, at: now() });
@@ -336,6 +340,7 @@ export function createBroker({
       projects = (p?.projects || []).map((x) => ({
         id: x.id, name: x.name, state: x.state, running: Number(x.leases?.held) || 0, // LaunchBox: leases { held }
         ready: x.readyCount ?? x.ready?.count ?? 0, inProfile: inProfile(cfg, x.path),
+        heldAt: x.heldAt ?? null, phoneMayUnhold: x.phoneMayUnhold === true, // LaunchBox's per-project hold and its phone switch
       }));
       projectsKnown = true;
     } catch { /* keep the last list */ }

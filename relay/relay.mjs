@@ -143,6 +143,7 @@ export function createRelay({
         id: str(body.id), action: str(body.action), code: str(body.code), text: str(body.text), agentId: str(body.agentId),
         minutes: typeof body.minutes === 'number' ? body.minutes : null,
         agentSeq: typeof body.agentSeq === 'number' ? body.agentSeq : null,
+        projectId: str(body.projectId), heldAt: str(body.heldAt),
       };
       drop(0);
       events.push(e);

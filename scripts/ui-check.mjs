@@ -29,6 +29,8 @@ const put = (snap) => fetch(`${B}/b/snapshot`, { method: 'PUT', headers: { autho
 const code = (c) => c.repeat(32).slice(0, 32);
 const BLOCK = ' Create file\n sample.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n 1 sample\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to create sample.txt?\n 1. Yes\n 2. Yes, and switch to accept edits (auto-approve file edits and common\n file commands) for this session (shift+tab)\n 3. No';
 const LONG = 'Output: ' + 'a1b2c3d4e5'.repeat(150);
+// Hold times as LaunchBox writes them. The page must send one back byte for byte.
+const H1 = new Date(clock - 3_600_000).toISOString(), H2 = new Date(clock - 5 * 3_600_000).toISOString();
 const SNAP = {
   laptopAt: clock, herdr: 'ok', launchbox: 'ok',
   agents: [
@@ -37,7 +39,14 @@ const SNAP = {
     { id: 'w1:p3', name: 'docs-writer', folder: 'docs', status: 'done', seq: 13, sinceMs: clock - 30_000 },
     { id: 'w1:p4', name: null, folder: 'web', status: 'blocked', seq: 14, sinceMs: clock - 45_000 },
   ],
-  projects: [{ id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2 }, { id: 'p2', name: 'api', state: 'paused', running: 0, ready: 0 }],
+  // One row per case: Hold (the phone cannot lift it), no button (paused), Lift hold, held and Mac-only.
+  projects: [
+    { id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2, heldAt: null, phoneMayUnhold: false },
+    { id: 'p2', name: 'api', state: 'paused', running: 0, ready: 0, heldAt: null, phoneMayUnhold: false },
+    { id: 'p3', name: 'reports', state: 'active', running: 1, ready: 0, heldAt: H1, phoneMayUnhold: true },
+    { id: 'p4', name: 'importer', state: 'active', running: 0, ready: 0, heldAt: H2, phoneMayUnhold: false },
+    { id: 'p5', name: 'billing', state: 'error', running: 0, ready: 1, heldAt: null, phoneMayUnhold: false },
+  ],
   usage: { fiveHour: 46, sevenDay: 12 },
   items: [
     { id: 'd1', kind: 'dialog', title: 'Do you want to create sample.txt?', detail: BLOCK, actions: ['dialog.allow', 'dialog.deny'], code: code('a'), cls: 'normal', created: clock - 60_000, state: 'open' },
@@ -120,7 +129,7 @@ try {
   // Sessions and projects.
   const sessions = await page.$$eval('#sessions .row', (rs) => rs.map((r) => [...r.querySelectorAll('.state')].map((s) => s.textContent.trim())));
   check('Sessions lists each agent with one status word', sessions.length === 4 && sessions.every((s) => s.length === 1 && /^(Idle|Working|Done|Blocked)$/.test(s[0])), JSON.stringify(sessions));
-  check('Projects lists each project', (await page.$$('#projects .row')).length === 2);
+  check('Projects lists each project', (await page.$$('#projects .row')).length === 5);
   check('usage shows', /46%/.test(await page.textContent('#projectsSect')));
   check('branches waiting to be merged are listed', /Add the export button/.test(await page.textContent('#waiting').catch(() => '')) && /merged at the Mac/.test(await page.textContent('#waiting').catch(() => '')));
   check('a finished bead is a notice', (await page.$('#notices #item-f1')) !== null);
@@ -139,6 +148,67 @@ try {
   const muted = await lastAnswer(4);
   check('Mute 1 hour posts policy.mute for 60 minutes', JSON.stringify(muted) === JSON.stringify({ action: 'policy.mute', minutes: 60 }), JSON.stringify(muted));
   check('Mute offers until 07:00 and resume', (await page.$('#muteMorning')) !== null && (await page.$('#muteResume')) !== null);
+
+  // Projects: Hold and Lift hold on the rows.
+  const rowText = async (id) => (await page.textContent(`#proj-${id}`).catch(() => '')) || '';
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  check('a row not held offers Hold; a paused project offers none', same(await buttons('#proj-p1'), ['Hold']) && (await buttons('#proj-p2')).length === 0, JSON.stringify([await buttons('#proj-p1'), await buttons('#proj-p2')]));
+  check('a held row keeps its counts and says still running', /1 still running · 0 ready/.test(await rowText('p3')) && /Held since/.test(await rowText('p3')), (await rowText('p3')).slice(0, 140));
+  check('a held row with the switch off has no button and says where to lift it', (await buttons('#proj-p4')).length === 0 && /lift at the Mac/i.test(await rowText('p4')), (await rowText('p4')).slice(0, 140));
+  const tall = await page.$$eval('#projects button', (bs) => bs.map((b) => b.getBoundingClientRect().height));
+  check('project buttons are at least 44px tall', tall.length === 3 && tall.every((x) => x >= 44), tall.join(','));
+  check('a project in error says Error and still offers Hold', /Error/.test(await rowText('p5')) && same(await buttons('#proj-p5'), ['Hold']), (await rowText('p5')).slice(0, 80));
+
+  // The Projects section alone, cut from the full page so the fixed header does not cover its first row.
+  const shot = async (name) => {
+    await page.evaluate(() => window.scrollTo(0, 0)); // the fixed header then sits at the top, outside the cut
+    const b = await (await page.$('#projectsSect'))?.boundingBox();
+    if (!b) return;
+    await page.screenshot({ path: path.join(OUT, name), fullPage: true, clip: { x: 0, y: b.y - 8, width: b.x * 2 + b.width, height: b.height + 16 } });
+  };
+  await shot('02b-projects.png');
+  let before = answers.length;
+  await page.click('#proj-p1 button').catch(() => {});
+  await page.waitForTimeout(400);
+  await shot('02c-projects-armed.png');
+  check('Hold with the switch off posts nothing at the first tap and warns', answers.length === before && same(await buttons('#proj-p1'), ['Hold: only the Mac can lift it']), JSON.stringify(await buttons('#proj-p1')));
+  await page.click('#proj-p1 button').catch(() => {});
+  const held = await lastAnswer(before + 1);
+  check('the second tap posts project.hold with no hold time', same(held, { action: 'project.hold', projectId: 'p1', heldAt: null }), JSON.stringify(held));
+  // The broker refused it (its number at the relay is the count of answers so far).
+  await page.waitForFunction(() => /Sent at/.test(document.querySelector('#proj-p1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  await put({ ...SNAP, answers: [{ seq: answers.length, ok: false, status: 409, error: 'the project is already on hold', at: clock }] });
+  await page.waitForFunction(() => /Not done/.test(document.querySelector('#proj-p1')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  check('a refused project action says why, and the button works again',
+    /Not done: the project is already on hold/.test(await rowText('p1')) && (await page.$eval('#proj-p1 button', (e) => !e.disabled).catch(() => false)), (await rowText('p1')).slice(0, 160));
+
+  before = answers.length;
+  await page.click('#proj-p3 button').catch(() => {});
+  const lifted = await lastAnswer(before + 1);
+  check('Lift hold posts project.unhold with the hold time as given', same(lifted, { action: 'project.unhold', projectId: 'p3', heldAt: H1 }), JSON.stringify(lifted));
+
+  // Where the phone may lift a hold, a Hold is not one-way, so one tap sends it.
+  await put({ ...SNAP, projects: SNAP.projects.map((p) => (p.id === 'p1' ? { ...p, phoneMayUnhold: true } : p)) });
+  await page.waitForFunction(() => document.querySelector('#proj-p1 button')?.dataset.taps === '1', null, { timeout: 8000 }).catch(() => {});
+  before = answers.length;
+  await page.click('#proj-p1 button').catch(() => {});
+  const once = await lastAnswer(before + 1);
+  check('Hold with the switch on posts at one tap', same(once, { action: 'project.hold', projectId: 'p1', heldAt: null }), JSON.stringify(once));
+  await shot('02d-projects-sent.png');
+  await put(SNAP);
+
+  // A refusal names LaunchBox's time in UTC; the page shows it in the phone's own time, like the row.
+  before = answers.length;
+  await page.click('#item-b1 button').catch(() => {});
+  const retried = await lastAnswer(before + 1);
+  check('Retry now posts bead.retry for the card', retried && retried.action === 'bead.retry' && retried.id === 'b1', JSON.stringify(retried));
+  await page.waitForFunction(() => /Sent at/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  await put({ ...SNAP, answers: [{ seq: answers.length, ok: false, status: 409, error: `not now: project is on hold since ${H1}`, at: clock }] });
+  await page.waitForFunction(() => /Not done/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  const localH1 = await page.evaluate((iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), H1);
+  const refusedText = (await page.textContent('#item-b1').catch(() => '')) || '';
+  check('a refusal shows a time in the phone\'s own time, not in UTC', refusedText.includes(`not now: project is on hold since ${localH1}`) && !/\d{4}-\d\d-\d\dT/.test(refusedText), refusedText.slice(-140));
+  await put(SNAP);
 
   // Closed items show as text, without buttons.
   const recent = await page.textContent('#recent');

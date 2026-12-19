@@ -10,13 +10,14 @@ import { parseDialog } from '../src/dialog.mjs';
 import { createItems } from '../src/items.mjs';
 import { createLaunchBox } from '../src/launchbox.mjs';
 import { createAudit } from '../src/audit.mjs';
-import { createActions, ACTIONS } from '../src/actions.mjs';
+import { createActions, ACTIONS, RETRY_STALE, RETRY_NOT_NOW } from '../src/actions.mjs';
 import { fakeHerdr, agentRow } from './fakes/herdr-fake.mjs';
-import { startLaunchBoxFake, inboxBody } from './fakes/launchbox-fake.mjs';
+import { startLaunchBoxFake, inboxBody, projectRow, projectsBody } from './fakes/launchbox-fake.mjs';
 
 fs.chmodSync(new URL('./fakes/herdr-fake.mjs', import.meta.url), 0o755);
 const pane = (name) => fs.readFileSync(new URL(`./fixtures/panes/${name}`, import.meta.url), 'utf8');
 const DIALOG_PANE = pane('write-dialog-full.txt');
+const H = '2026-12-19T09:10:00.000Z'; // a hold's time, as LaunchBox writes it
 
 async function setup(t, { status = 'blocked', seq = 7, paneText = DIALOG_PANE } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fd-actions-'));
@@ -30,6 +31,8 @@ async function setup(t, { status = 'blocked', seq = 7, paneText = DIALOG_PANE } 
   const lbFake = await startLaunchBoxFake(t);
   // LaunchBox's own shapes: the bead is handed back; a poll reports what it started.
   lbFake.set('GET /api/v2/inbox', { body: inboxBody([{ kind: 'handed-back', projectId: 'p1', projectName: 'p', beadId: 'b-1', title: 'Fix', runId: 'r1', status: 'fail', reason: 'gates failed' }]) });
+  // p1 is inside the profile's folders and not held; p9 is outside them, held, with the phone switch on.
+  lbFake.set('GET /api/projects', { body: projectsBody([projectRow({ id: 'p1', name: 'p', path: proj }), projectRow({ id: 'p9', name: 'elsewhere', path: other, heldAt: H, phoneMayUnhold: true })]) });
   const lb = createLaunchBox({ url: lbFake.url, tokenFile: path.join(root, 'lbtoken') });
   let clock = 5_000_000;
   const now = () => clock;
@@ -63,7 +66,7 @@ async function setup(t, { status = 'blocked', seq = 7, paneText = DIALOG_PANE } 
 }
 
 test('the action list is fixed', () => {
-  assert.deepEqual([...ACTIONS].sort(), ['bead.retry', 'bead.skip', 'dialog.allow', 'dialog.deny', 'policy.mute', 'policy.resume', 'run.stop', 'session.reply']);
+  assert.deepEqual([...ACTIONS].sort(), ['bead.retry', 'bead.skip', 'dialog.allow', 'dialog.deny', 'policy.mute', 'policy.resume', 'project.hold', 'project.unhold', 'run.stop', 'session.reply']);
 });
 
 test('allow sends exactly one key, 1', async (t) => {
@@ -248,15 +251,6 @@ test('bead.skip holds the bead in LaunchBox', async (t) => {
   assert.equal(s.items.get(it.id).state, 'answered');
 });
 
-test('bead.retry asks LaunchBox to poll the project', async (t) => {
-  const s = await setup(t);
-  s.lbFake.set('POST /api/projects/p1/poll', { body: { ok: true, reasons: [], ready: [], skipped: [], started: [{ started: true, beadId: 'b-1', runId: 'r2', jobId: 'j' }] } });
-  const it = s.beadItem();
-  assert.equal((await s.actions.perform({ id: it.id, code: it.code, action: 'bead.retry' })).ok, true);
-  assert.deepEqual(s.lbFake.requests.map((q) => `${q.method} ${q.path}`), ['GET /api/v2/inbox', 'POST /api/projects/p1/poll']);
-  assert.equal(s.items.get(it.id).state, 'answered');
-});
-
 test('run.stop asks LaunchBox to stop the run', async (t) => {
   const s = await setup(t);
   s.lbFake.set('POST /api/runs/r9/stop', { status: 202, body: { ok: true } });
@@ -366,20 +360,6 @@ test('a nudge names the change counter it saw, and a different one is refused', 
   assert.equal((await s.actions.perform({ action: 'session.reply', agentId: 'w1:p1', agentSeq: 7, text: 'hi' })).ok, true);
 });
 
-test('a retry LaunchBox did not start says why, and the item stays open', async (t) => {
-  const s = await setup(t);
-  s.lbFake.set('POST /api/projects/p1/poll', { body: { ok: true, skipped: true, reasons: ['the project is paused'], started: [], ready: [] } });
-  const it = s.beadItem();
-  const r = await s.actions.perform({ id: it.id, code: it.code, action: 'bead.retry' });
-  assert.equal(r.ok, false);
-  assert.equal(r.status, 409);
-  assert.match(r.error, /did not start it: the project is paused/);
-  assert.equal(s.items.get(it.id).state, 'open');
-  s.lbFake.set('POST /api/projects/p1/poll', { body: { ok: true, reasons: [], skipped: [{ beadId: 'b-1', reason: 'tried 3 times today' }], started: [{ started: true, beadId: 'b-7' }] } });
-  const r2 = await s.actions.perform({ id: it.id, code: it.code, action: 'bead.retry' });
-  assert.match(r2.error, /tried 3 times today/, 'another bead starting is not this one');
-});
-
 test('bead actions are refused when the bead is no longer handed back', async (t) => {
   const s = await setup(t);
   s.lbFake.set('GET /api/v2/inbox', { body: inboxBody([]) });
@@ -403,4 +383,234 @@ test('the bead guard finds a hand-back inside a waiting row (w47)', async (t) =>
   const r = await s.actions.perform({ id: it.id, code: it.code, action: 'bead.skip' });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(s.items.get(it.id).state, 'answered');
+});
+
+// ---- Retry now. The shapes are LaunchBox's own: retryBead() in its server.js, RETRY_REFUSALS in lib/projects.js.
+const RETRY = 'POST /api/v2/projects/p1/beads/b-1/retry';
+const STARTED = { ok: true, projectId: 'p1', beadId: 'b-1', runId: 'r2', jobId: 'j1', capOverridden: true };
+const HELD = 'project is on hold since 2026-12-18T20:24:00.000Z';
+const retries = (s) => s.lbFake.requests.filter((q) => `${q.method} ${q.path}` === RETRY);
+const retry = (s, it) => s.actions.perform({ id: it.id, code: it.code, action: 'bead.retry' });
+
+test("bead.retry calls the retry-now route with the card's run id", async (t) => {
+  const s = await setup(t);
+  s.lbFake.set(RETRY, { body: STARTED });
+  const it = s.beadItem();
+  const r = await retry(s, it);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(s.lbFake.requests.map((q) => `${q.method} ${q.path}`), ['GET /api/v2/inbox', RETRY]);
+  assert.deepEqual(JSON.parse(retries(s)[0].body), { runId: 'r1' });
+  assert.equal(s.items.get(it.id).state, 'answered');
+});
+
+test('each moved-on code closes the card as changed', async (t) => {
+  const s = await setup(t);
+  assert.deepEqual([...RETRY_STALE], ['not-found', 'not-handed-back', 'stranded', 'changed', 'not-ready', 'scheduler-created']);
+  for (const code of RETRY_STALE) {
+    s.lbFake.set(RETRY, { status: code === 'not-found' ? 404 : 409, body: { code, error: 'x' } });
+    const it = s.beadItem();
+    const r = await retry(s, it);
+    assert.deepEqual([r.ok, r.status, r.lbCode, 'code' in r], [false, 409, code, false], code);
+    assert.equal(s.items.get(it.id).state, 'changed', code);
+  }
+});
+
+test('each not-now code keeps the card and says why', async (t) => {
+  const s = await setup(t);
+  assert.deepEqual([...RETRY_NOT_NOW], ['project-not-active', 'project-held', 'paused', 'busy', 'project-error', 'at-limit', 'guard', 'refused']);
+  const it = s.beadItem();
+  let taps = 0;
+  for (const code of RETRY_NOT_NOW) {
+    s.lbFake.set(RETRY, { status: code === 'busy' ? 503 : 409, body: { code, error: HELD } });
+    const r = await retry(s, it);
+    assert.deepEqual([r.ok, r.status, r.lbCode, 'code' in r], [false, 409, code, false], code);
+    assert.equal(r.error, `not now: ${HELD}`, code);
+    assert.equal(s.items.get(it.id).state, 'open', code);
+    assert.equal(retries(s).length, ++taps, 'each tap on the same card reaches LaunchBox again');
+  }
+});
+
+test('an unknown code or a 500 keeps the card and passes the reason on', async (t) => {
+  const s = await setup(t);
+  const it = s.beadItem();
+  for (const [status, body, error] of [
+    [409, { code: 'brand-new', error: 'why not' }, 'LaunchBox refused (409): why not'],
+    [500, { code: 'error', error: 'boom' }, 'LaunchBox refused (500): boom'],
+    [409, {}, 'LaunchBox refused (409)'],
+  ]) {
+    s.lbFake.set(RETRY, { status, body });
+    const r = await retry(s, it);
+    assert.deepEqual([r.ok, r.status, r.error], [false, 502, error]);
+    assert.equal(s.items.get(it.id).state, 'open', error);
+  }
+});
+
+test('LaunchBox going away at the retry call keeps the card and says so', async (t) => {
+  const s = await setup(t);
+  s.lbFake.set(RETRY, { drop: true });
+  const it = s.beadItem();
+  const r = await retry(s, it);
+  assert.deepEqual([r.ok, r.status, r.error], [false, 502, 'LaunchBox cannot be reached']);
+  assert.equal(retries(s).length, 1, 'the guard passed and the call was made');
+  assert.equal(s.items.get(it.id).state, 'open');
+});
+
+test('a reason is cut and masked before it leaves', async (t) => {
+  const s = await setup(t);
+  s.lbFake.set(RETRY, { status: 409, body: { code: 'guard', error: `password=hunter2hunter2 ${'x'.repeat(3000)}` } });
+  const r = await retry(s, s.beadItem());
+  assert.equal(r.status, 409);
+  assert.match(r.error, /^not now: password=/);
+  assert.ok(!r.error.includes('hunter2hunter2'), r.error.slice(0, 80));
+  assert.ok(r.error.length <= 1600, String(r.error.length));
+});
+
+test('a card without a run id makes no retry call', async (t) => {
+  const s = await setup(t);
+  s.lbFake.set('GET /api/v2/inbox', { body: inboxBody([{ kind: 'handed-back', projectId: 'p1', projectName: 'p', beadId: 'b-1', title: 'Fix', status: 'fail', reason: 'gates failed' }]) });
+  s.lbFake.set(RETRY, { body: STARTED });
+  const it = s.items.open({
+    key: 'bead:p1:b-1:', kind: 'bead', source: { type: 'launchbox', projectId: 'p1', beadId: 'b-1', runId: null },
+    title: 'Handed back: Fix b-1', actions: ['bead.retry', 'bead.skip'], cls: 'normal',
+  });
+  const r = await retry(s, it);
+  assert.deepEqual([r.ok, r.status], [false, 409]);
+  assert.equal(retries(s).length, 0);
+  assert.equal(s.items.get(it.id).state, 'open');
+});
+
+// The audit log drops any field named `code` (an item's one-time code must never be logged), so
+// LaunchBox's refusal code is written as `lbCode`.
+test("a refused retry writes LaunchBox's code to the audit line", async (t) => {
+  const s = await setup(t);
+  s.lbFake.set(RETRY, { status: 409, body: { code: 'project-held', error: HELD } });
+  await retry(s, s.beadItem());
+  assert.equal(s.auditLines().at(-1).lbCode, 'project-held');
+  s.lbFake.set(RETRY, { body: STARTED });
+  await retry(s, s.beadItem());
+  assert.equal(s.auditLines().at(-1).lbCode, null);
+});
+
+// ---- Hold and Lift hold. The shapes are LaunchBox's own: the project hold routes in its server.js.
+const HOLD = 'POST /api/v2/projects/p1/hold';
+const LIFT = 'DELETE /api/v2/projects/p1/hold';
+const calls = (s) => s.lbFake.requests.map((q) => `${q.method} ${q.path}`);
+const writes = (s) => calls(s).filter((c) => !c.startsWith('GET '));
+const heldP1 = (s, phoneMayUnhold) => s.lbFake.set('GET /api/projects', { body: projectsBody([projectRow({ id: 'p1', name: 'p', path: s.proj, heldAt: H, phoneMayUnhold })]) });
+const hold = (s, projectId = 'p1', heldAt = null) => s.actions.perform({ action: 'project.hold', projectId, heldAt });
+const lift = (s, projectId = 'p1', heldAt = H) => s.actions.perform({ action: 'project.unhold', projectId, heldAt });
+
+test('project.hold holds an in-profile project', async (t) => {
+  const s = await setup(t);
+  s.lbFake.set(HOLD, { body: { ok: true, projectId: 'p1', heldAt: H, phoneMayUnhold: false } });
+  const r = await hold(s);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(calls(s), ['GET /api/projects', HOLD]);
+});
+
+test('a project outside the profile and an unknown one get the same 404, and nothing is written', async (t) => {
+  const s = await setup(t);
+  for (const projectId of ['p9', 'nope']) {
+    for (const act of [hold, lift]) {
+      const r = await act(s, projectId);
+      assert.deepEqual([r.ok, r.status, r.error], [false, 404, 'no such project'], `${act.name} ${projectId}`);
+      assert.equal(s.auditLines().at(-1).projectId, null, 'the log names no project outside the profile');
+    }
+  }
+  assert.deepEqual(writes(s), []);
+});
+
+test('a Hold on a held project is 409 and writes nothing', async (t) => {
+  const s = await setup(t);
+  heldP1(s, false);
+  const r = await hold(s);
+  assert.deepEqual([r.status, r.error], [409, 'the project is already on hold']);
+  assert.deepEqual(writes(s), []);
+});
+
+test('a Hold that names a hold time is 400 before any call', async (t) => {
+  const s = await setup(t);
+  const r = await hold(s, 'p1', H);
+  assert.deepEqual([r.status, r.error], [400, 'a Hold names no hold time']);
+  assert.equal(s.lbFake.requests.length, 0);
+});
+
+test('a Lift hold with no hold time, or an action with no project, is 400 before any call', async (t) => {
+  const s = await setup(t);
+  for (const heldAt of [null, '', 7]) assert.deepEqual(Object.values(await lift(s, 'p1', heldAt)).slice(1, 3), [400, 'no hold time named'], `heldAt ${heldAt}`);
+  for (const projectId of ['', 5, null]) assert.deepEqual(Object.values(await hold(s, projectId)).slice(1, 3), [400, 'no project named'], `projectId ${projectId}`);
+  assert.equal(s.lbFake.requests.length, 0);
+});
+
+test('project.unhold lifts the hold the page showed, where the switch is on', async (t) => {
+  const s = await setup(t);
+  heldP1(s, true);
+  s.lbFake.set(LIFT, { body: { ok: true, projectId: 'p1', heldAt: null, via: 'switch' } });
+  const r = await lift(s);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(calls(s), ['GET /api/projects', LIFT]);
+  assert.deepEqual(JSON.parse(s.lbFake.requests.at(-1).body), {}, 'never atMac');
+});
+
+test('a Lift hold that names another hold time is 409 and calls nothing', async (t) => {
+  const s = await setup(t);
+  heldP1(s, true);
+  s.lbFake.set(LIFT, { body: { ok: true, projectId: 'p1', heldAt: null, via: 'switch' } });
+  const r = await lift(s, 'p1', '2026-12-19T08:00:00.000Z');
+  assert.deepEqual([r.status, r.error], [409, 'the hold changed']);
+  assert.deepEqual(writes(s), []);
+});
+
+test('a Lift hold with the switch off is 403 and LaunchBox is not asked', async (t) => {
+  const s = await setup(t);
+  heldP1(s, false);
+  s.lbFake.set(LIFT, { body: { ok: true, projectId: 'p1', heldAt: null, via: 'switch' } });
+  const r = await lift(s);
+  assert.deepEqual([r.status, r.error], [403, 'this hold can be lifted only at the Mac']);
+  assert.deepEqual(writes(s), []);
+});
+
+test('a Lift hold on a project not held is 409', async (t) => {
+  const s = await setup(t);
+  const r = await lift(s);
+  assert.deepEqual([r.status, r.error], [409, 'the project is not on hold']);
+  assert.deepEqual(writes(s), []);
+});
+
+test("LaunchBox's own unhold-needs-mac is 403", async (t) => {
+  const s = await setup(t);
+  heldP1(s, true); // the switch went off between the read and the call
+  s.lbFake.set(LIFT, { status: 403, body: { error: 'this hold can be lifted only at the Mac', code: 'unhold-needs-mac' } });
+  const r = await lift(s);
+  assert.deepEqual([r.ok, r.status, r.error], [false, 403, 'this hold can be lifted only at the Mac']);
+});
+
+test('LaunchBox down is 503', async (t) => {
+  const s = await setup(t);
+  await s.lbFake.close();
+  const r = await hold(s);
+  assert.deepEqual([r.ok, r.status, r.error], [false, 503, 'LaunchBox cannot be reached']);
+});
+
+test('LaunchBox failing at the call is 502', async (t) => {
+  const s = await setup(t);
+  s.lbFake.set(HOLD, { status: 500, body: { error: 'boom' } });
+  let r = await hold(s);
+  assert.deepEqual([r.ok, r.status, r.error], [false, 502, 'LaunchBox refused (500)']);
+  s.lbFake.set(HOLD, { status: 404, body: { error: 'not found' } });
+  r = await hold(s);
+  assert.deepEqual([r.status, r.error], [409, 'LaunchBox no longer has the project']);
+  s.lbFake.set(HOLD, { drop: true });
+  r = await hold(s);
+  assert.deepEqual([r.status, r.error], [502, 'LaunchBox cannot be reached']);
+});
+
+test('a project action writes the project id to the audit line', async (t) => {
+  const s = await setup(t);
+  s.lbFake.set(HOLD, { body: { ok: true, projectId: 'p1', heldAt: H, phoneMayUnhold: false } });
+  await hold(s);
+  assert.deepEqual([s.auditLines().at(-1).action, s.auditLines().at(-1).projectId, s.auditLines().at(-1).ok], ['project.hold', 'p1', true]);
+  heldP1(s, false);
+  await lift(s);
+  assert.deepEqual([s.auditLines().at(-1).action, s.auditLines().at(-1).projectId, s.auditLines().at(-1).status], ['project.unhold', 'p1', 403]);
 });

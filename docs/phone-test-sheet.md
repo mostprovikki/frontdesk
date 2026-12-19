@@ -44,6 +44,10 @@ create phone-test.txt containing the line: test."
 | 8 | Mute | Tap Mute 1 hour, then make a new dialog. | No push arrives, but the card shows on the page. Resume pushes brings pushes back. | |
 | 9 | The digest | Set `digestTimes` in `~/.frontdesk/personal/policy.json` to a time 3 minutes ahead and restart the broker. Then run `node bin/frontdesk.mjs notify low "Digest test"`. | No push when the note is made. One push at the digest time. | |
 | 10 | Answered at the desk | Make a dialog, wait for its push, then answer it on the Mac. | Within 5 s the card moves to Answered as "Answered at the desk". | |
+| 11 | Hold a project, one-way | On the Projects row of a low-risk project, tap Hold, then tap "Hold: only the Mac can lift it". | The row says "Held since" and has no button. LaunchBox's Project page shows the hold. Lift it at the Mac with Touch ID. | |
+| 12 | Hold and lift from the phone | At the Mac, switch "Phone may lift a hold" on for that project (Touch ID). On the phone tap Hold once, then Lift hold. Switch it off again at the Mac. | After Hold the row says "Held since". After Lift hold it says Active again and the Mac shows no hold. No Touch ID sheet appears at the Mac for either tap. | |
+| 13 | Retry now | Needs the project of check 7. Cause a fresh hand-back there, with a bead that check 7 did not skip. Tap Retry now on its card. | The card moves to Answered as "Retried from the phone". LaunchBox shows the bead running. | |
+| 14 | Retry now, refused, then past the cap | Let the bead of check 13 hand back again. Hold the project as in check 11, then tap Retry now on the new card. Lift the hold at the Mac. Let the bead hand back a third time: LaunchBox now stops retrying it and a push arrives. Tap Retry now on that card. | While held: the card stays and says "Not done: not now: project is on hold since" and a time in the phone's own time. After the third hand-back: Retry now starts the bead anyway, and the card moves to Answered. | |
 
 ## After
 

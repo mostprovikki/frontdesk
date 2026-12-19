@@ -38,6 +38,20 @@ const MUTANTS = [
     find: "item.source?.capped === false) return 'page';", to: "item.source?.capped === false) return 'push';" },
   { name: 'policy: a capped hand-back is kept off the push (D13)', file: 'src/policy.mjs',
     find: "item.source?.capped === false) return 'page';", to: "item.source?.capped !== null) return 'page';" },
+  { name: 'actions: a not-now refusal closes the card', file: 'src/actions.mjs',
+    find: 'if (RETRY_STALE.includes(e.code)) {', to: 'if (RETRY_STALE.includes(e.code) || RETRY_NOT_NOW.includes(e.code)) {' },
+  { name: 'actions: a moved-on refusal keeps the card', file: 'src/actions.mjs',
+    find: 'if (RETRY_STALE.includes(e.code)) {', to: 'if (false) {' },
+  { name: 'actions: the profile is not checked on a project action', file: 'src/actions.mjs',
+    find: 'if (!p || !inProfile(cfg, p.path))', to: 'if (!p)' },
+  { name: 'actions: the hold time is not compared on a lift', file: 'src/actions.mjs',
+    find: 'if (p.heldAt !== heldAt)', to: 'if (false)' },
+  { name: 'actions: the phone switch is not checked before a lift', file: 'src/actions.mjs',
+    find: 'if (p.phoneMayUnhold !== true)', to: 'if (false)' },
+  { name: 'actions: a Hold that names a hold time is accepted', file: 'src/actions.mjs',
+    find: "if (action === 'project.hold' && heldAt !== null)", to: 'if (false)' },
+  { name: 'launchbox: a lift sends atMac', file: 'src/launchbox.mjs',
+    find: "req('DELETE', `/api/v2/projects/${seg(projectId)}/hold`)", to: "req('DELETE', `/api/v2/projects/${seg(projectId)}/hold`, { atMac: true })" },
 ];
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');

@@ -183,9 +183,9 @@ the item offers. Then:
 | `dialog.allow` | `herdr agent send-keys <agent> 1` | The agent is still `blocked`, its change counter is the item's, and the dialog block read now has the item's hash. |
 | `dialog.deny` | `herdr agent send-keys <agent> esc` | The same. |
 | `session.reply` | `herdr agent prompt <agent> "<text>"`, with the text passed as one argument and never through a shell | The agent is `idle` or `done`. Never while `blocked` or `working`. |
-| `bead.retry` | Asks LaunchBox to poll the project now. If LaunchBox's retry rules (3 tries, 24-hour cooldown) need more, a "retry now" route is added as LaunchBox change 7. | The bead is still handed back. |
+| `bead.retry` | Calls LaunchBox's retry-now route with the card's run id; it steps past the retry cap once. A "moved on" refusal closes the card; a "not now" refusal keeps it and shows the reason (phone-actions design, 2026-12-19). | The bead is still handed back, from the same run. |
 | `bead.skip` | Sets LaunchBox's per-bead hold (it exists today) | The bead is still handed back. |
-| `project.hold`, `project.unhold` | LaunchBox's new per-project hold (6.5) | Unhold only where the owner switched it on at the Mac. |
+| `project.hold`, `project.unhold` | LaunchBox's per-project hold (6.5). The answer names the project and the hold time the page showed (phone-actions design, 2026-12-19). | The project is inside the profile. Unhold only where the owner switched it on at the Mac, and only the hold the page showed. |
 | `run.stop` | LaunchBox's stop route | The run is still running. |
 | `policy.mute`, `policy.resume` | Changes the broker's own state | - |
 

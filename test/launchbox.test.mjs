@@ -35,18 +35,17 @@ test('every request carries the bearer token', async (t) => {
 
 test('a write carries the JSON content type', async (t) => {
   const fake = await startLaunchBoxFake(t);
-  for (const k of ['POST /api/runs/r1/stop', 'POST /api/v2/projects/p1/beads/b-1/hold', 'POST /api/projects/p1/poll', 'PUT /api/pause']) fake.set(k, { body: { ok: true } });
+  for (const k of ['POST /api/runs/r1/stop', 'POST /api/v2/projects/p1/beads/b-1/hold', 'PUT /api/pause']) fake.set(k, { body: { ok: true } });
   const lb = createLaunchBox({ url: fake.url, tokenFile: tokenFile(t) });
   await lb.stopRun('r1');
   await lb.holdBead('p1', 'b-1');
-  await lb.pollProject('p1');
   await lb.pause('hold');
-  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), ['POST /api/runs/r1/stop', 'POST /api/v2/projects/p1/beads/b-1/hold', 'POST /api/projects/p1/poll', 'PUT /api/pause']);
+  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), ['POST /api/runs/r1/stop', 'POST /api/v2/projects/p1/beads/b-1/hold', 'PUT /api/pause']);
   for (const r of fake.requests) {
     assert.match(r.headers['content-type'], /^application\/json/);
     assert.equal(r.headers.authorization, 'Bearer tok-123');
   }
-  assert.deepEqual(JSON.parse(fake.requests[3].body), { mode: 'hold' });
+  assert.deepEqual(JSON.parse(fake.requests[2].body), { mode: 'hold' });
 });
 
 test('ids are path-encoded, never path syntax', async (t) => {
@@ -85,4 +84,59 @@ test('LaunchBox not running is LaunchBoxError with status 0', async (t) => {
   await fake.close();
   const lb = createLaunchBox({ url, tokenFile: tokenFile(t) });
   await assert.rejects(lb.inbox(), (e) => e instanceof LaunchBoxError && e.status === 0);
+});
+
+// The shapes below are LaunchBox's own: retryBead() and the hold routes in its server.js.
+const RETRY = 'POST /api/v2/projects/p1/beads/b-1/retry';
+const HELD_AT = '2026-12-19T10:00:00.000Z';
+
+test('retryBead posts the run id to the retry-now route', async (t) => {
+  const fake = await startLaunchBoxFake(t);
+  const started = { ok: true, projectId: 'p1', beadId: 'b-1', runId: 'r2', jobId: 'j1', capOverridden: true };
+  fake.set(RETRY, { body: started });
+  const lb = createLaunchBox({ url: fake.url, tokenFile: tokenFile(t) });
+  assert.deepEqual(await lb.retryBead('p1', 'b-1', 'r1'), started);
+  assert.equal(`${fake.requests[0].method} ${fake.requests[0].path}`, RETRY);
+  assert.deepEqual(JSON.parse(fake.requests[0].body), { runId: 'r1' });
+});
+
+test("a refusal carries LaunchBox's code and reason", async (t) => {
+  const fake = await startLaunchBoxFake(t);
+  const lb = createLaunchBox({ url: fake.url, tokenFile: tokenFile(t) });
+  const refused = async () => { try { await lb.retryBead('p1', 'b-1', 'r1'); } catch (e) { return e; } return null; };
+  fake.set(RETRY, { status: 409, body: { code: 'project-held', error: 'project is on hold since 2026-12-18T20:24:00.000Z' } });
+  let e = await refused();
+  assert.ok(e instanceof LaunchBoxError);
+  assert.deepEqual([e.status, e.code, e.reason], [409, 'project-held', 'project is on hold since 2026-12-18T20:24:00.000Z']);
+  fake.set(RETRY, { status: 503, body: { code: 'busy', error: 'project is busy' } });
+  e = await refused();
+  assert.deepEqual([e.status, e.code], [503, 'busy']);
+  fake.set(RETRY, { status: 500, body: { error: 'boom' } });
+  e = await refused();
+  assert.deepEqual([e.status, e.code, e.reason], [500, null, 'boom']);
+  await fake.close();
+  e = await refused();
+  assert.deepEqual([e.status, e.code, e.reason], [0, null, null]);
+});
+
+test('hold and lift call the project hold route, and a lift never sends atMac', async (t) => {
+  const fake = await startLaunchBoxFake(t);
+  const held = { ok: true, projectId: 'p1', heldAt: HELD_AT, phoneMayUnhold: false };
+  const lifted = { ok: true, projectId: 'p1', heldAt: null, via: 'switch' };
+  fake.set('POST /api/v2/projects/p1/hold', { body: held });
+  fake.set('DELETE /api/v2/projects/p1/hold', { body: lifted });
+  const lb = createLaunchBox({ url: fake.url, tokenFile: tokenFile(t) });
+  assert.deepEqual(await lb.holdProject('p1'), held);
+  assert.deepEqual(await lb.unholdProject('p1'), lifted);
+  assert.equal(lb.unholdProject.length, 1);
+  await lb.unholdProject('p1', { atMac: true });
+  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), ['POST /api/v2/projects/p1/hold', 'DELETE /api/v2/projects/p1/hold', 'DELETE /api/v2/projects/p1/hold']);
+  for (const r of fake.requests.slice(1)) assert.deepEqual(JSON.parse(r.body), {}, 'a lift sends an empty body');
+});
+
+test('a Mac-only hold refuses with its code', async (t) => {
+  const fake = await startLaunchBoxFake(t);
+  fake.set('DELETE /api/v2/projects/p1/hold', { status: 403, body: { error: 'this hold can be lifted only at the Mac', code: 'unhold-needs-mac' } });
+  const lb = createLaunchBox({ url: fake.url, tokenFile: tokenFile(t) });
+  await assert.rejects(lb.unholdProject('p1'), (e) => e instanceof LaunchBoxError && e.status === 403 && e.code === 'unhold-needs-mac');
 });

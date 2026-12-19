@@ -20,7 +20,7 @@ import { createSpool } from '../src/spool.mjs';
 import { createBroker } from '../src/broker.mjs';
 import { createRelay } from '../relay/relay.mjs';
 import { fakeHerdr, agentRow } from './fakes/herdr-fake.mjs';
-import { startLaunchBoxFake, inboxBody } from './fakes/launchbox-fake.mjs';
+import { startLaunchBoxFake, inboxBody, projectRow, projectsBody } from './fakes/launchbox-fake.mjs';
 
 fs.chmodSync(new URL('./fakes/herdr-fake.mjs', import.meta.url), 0o755);
 const pane = (name) => fs.readFileSync(new URL(`./fixtures/panes/${name}`, import.meta.url), 'utf8');
@@ -65,7 +65,7 @@ async function setup(t, { idleSec = 600, policy = {} } = {}) {
   lbFake.set('GET /api/usage', { body: { ok: true, windows: { five_hour: { percent: 46 }, seven_day: { percent: 12 } } } });
   // LaunchBox's own answer shapes (server.js, lib/projects.js).
   lbFake.set('POST /api/v2/projects/p1/beads/b-1/hold', { body: { ok: true, projectId: 'p1', beadId: 'b-1', until: '2026-12-24T00:00:00Z' } });
-  lbFake.set('POST /api/projects/p1/poll', { body: { projectId: 'p1', ok: true, reasons: [], ready: [], skipped: [], started: [{ started: true, beadId: 'b-1', runId: 'r3', jobId: 'j' }] } });
+  lbFake.set('POST /api/v2/projects/p1/beads/b-1/retry', { body: { ok: true, projectId: 'p1', beadId: 'b-1', runId: 'r3', jobId: 'j', capOverridden: false } });
   lbFake.set('PUT /api/pause', { body: { mode: 'hold' } });
   lbFake.set('GET /api/pause', { body: { mode: 'off', until: null, blocking: { schedule: false, manual: false }, stopping: [] } });
   const lb = createLaunchBox({ url: lbFake.url, tokenFile: path.join(root, 'lbtoken') });
@@ -219,12 +219,26 @@ test('4. a handed-back bead and a failed run give one push each; skip and retry 
   await s.broker.tick('relay');
   assert.ok(s.lbFake.requests.some((r) => r.method === 'POST' && r.path === '/api/v2/projects/p1/beads/b-1/hold'));
 
-  s.setRows([{ kind: 'stranded', projectId: 'p1', projectName: 'notes-site', beadId: 'b-1', title: 'Fix the login', runId: 'r2', reason: 'no marker', capped: false, until: null }]);
+  s.setRows([{ kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId: 'b-1', title: 'Fix the login', runId: 'r2', status: 'fail', reason: 'gates failed again', capped: true, until: '2026-12-19T10:00:00.000Z' }]);
   await s.at(30_000, 'launchbox');
   const again = openItems(s).find((i) => i.kind === 'bead');
   await s.answer({ id: again.id, action: 'bead.retry', code: again.code });
   await s.broker.tick('relay');
-  assert.ok(s.lbFake.requests.some((r) => r.method === 'POST' && r.path === '/api/projects/p1/poll'));
+  const retried = s.lbFake.requests.find((r) => r.method === 'POST' && r.path === '/api/v2/projects/p1/beads/b-1/retry');
+  assert.deepEqual(JSON.parse(retried.body), { runId: 'r2' }, 'the retry names the hand-back the card showed');
+});
+
+test('a handed-back row offers Retry now and Skip; a stranded row offers Skip only', async (t) => {
+  const s = await setup(t);
+  await s.at(0, 'launchbox');
+  s.setRows([
+    { kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId: 'b-1', title: 'Fix the login', runId: 'r1', status: 'fail', reason: 'gates failed', capped: true, until: '2026-12-19T10:00:00.000Z' },
+    { kind: 'stranded', projectId: 'p1', projectName: 'notes-site', beadId: 'b-2', title: 'Move the cache', runId: 'r5', reason: 'no marker', capped: false, until: null },
+  ]);
+  await s.at(30_000, 'launchbox');
+  const actionsOf = (title) => openItems(s).find((i) => i.title === `Handed back: ${title}`).actions;
+  assert.deepEqual(actionsOf('Fix the login'), ['bead.retry', 'bead.skip']);
+  assert.deepEqual(actionsOf('Move the cache'), ['bead.skip'], 'LaunchBox refuses a stranded retry: it stays a job for the Mac');
 });
 
 test('5. an agent outside the folders is in no snapshot and no push', async (t) => {
@@ -455,7 +469,7 @@ test('the snapshot shows projects and usage from LaunchBox', async (t) => {
   const s = await setup(t);
   await s.at(0, 'launchbox');
   const snap = s.broker.snapshot();
-  assert.deepEqual(snap.projects, [{ id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2 }]);
+  assert.deepEqual(snap.projects, [{ id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2, heldAt: null, phoneMayUnhold: false }]);
   assert.deepEqual(snap.usage, { fiveHour: 46, sevenDay: 12 });
   assert.equal(snap.launchbox, 'ok');
 });
@@ -748,3 +762,61 @@ test('a hand-back that moves into a waiting row keeps its card (w47)', async (t)
   await s.at(30_000, 'launchbox');
   assert.equal(s.items.get(card.id).state, 'open', 'and after a broker restart');
 });
+
+// ---- Hold and Lift hold from the phone (the project hold routes in LaunchBox's server.js).
+const HELD_AT = '2026-12-19T09:10:00.000Z';
+const HOLD_P1 = 'POST /api/v2/projects/p1/hold';
+// LaunchBox as it behaves: once held, the project list shows the hold.
+function holdable(s) {
+  const rows = (heldAt) => ({ body: projectsBody([projectRow({ id: 'p1', name: 'notes-site', path: s.proj, heldAt, held: 1, readyCount: 2 })]) });
+  s.lbFake.set('GET /api/projects', rows(null));
+  s.lbFake.set(HOLD_P1, () => { s.lbFake.set('GET /api/projects', rows(HELD_AT)); return { body: { ok: true, projectId: 'p1', heldAt: HELD_AT, phoneMayUnhold: false } }; });
+}
+const holds = (s) => s.lbFake.requests.filter((r) => `${r.method} ${r.path}` === HOLD_P1).length;
+
+test('the snapshot carries heldAt and phoneMayUnhold, for in-profile projects only', async (t) => {
+  const s = await setup(t);
+  s.lbFake.set('GET /api/projects', { body: projectsBody([
+    projectRow({ id: 'p1', name: 'notes-site', path: s.proj, heldAt: HELD_AT, phoneMayUnhold: true, held: 1, readyCount: 2 }),
+    projectRow({ id: 'p2', name: 'client-app', path: s.secret, heldAt: HELD_AT, phoneMayUnhold: true }),
+  ]) });
+  await s.at(0, 'launchbox');
+  assert.deepEqual(s.broker.snapshot().projects, [{ id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2, heldAt: HELD_AT, phoneMayUnhold: true }]);
+});
+
+test('a Hold from the phone reaches LaunchBox, and the next snapshot shows the hold at once', async (t) => {
+  const s = await setup(t);
+  holdable(s);
+  await s.at(0, 'launchbox');
+  assert.equal(s.broker.snapshot().projects[0].heldAt, null);
+  const { seq } = await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
+  await s.broker.tick('relay');
+  assert.equal(s.broker.snapshot().answers.find((a) => a.seq === seq).status, 200);
+  assert.equal(holds(s), 1);
+  assert.equal(s.broker.snapshot().projects[0].heldAt, HELD_AT, 'no LaunchBox tick was needed');
+});
+
+test('two Holds in one poll: the first holds, the second is already on hold', async (t) => {
+  const s = await setup(t);
+  holdable(s);
+  await s.at(0, 'launchbox');
+  await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
+  await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
+  await s.broker.tick('relay');
+  assert.deepEqual(s.broker.snapshot().answers.slice(-2).map((a) => [a.status, a.error]), [[200, null], [409, 'the project is already on hold']]);
+  assert.equal(holds(s), 1);
+});
+
+test('a Hold older than 10 minutes is not acted on', async (t) => {
+  const s = await setup(t);
+  holdable(s);
+  await s.at(0, 'launchbox');
+  s.net.down = true;
+  const { seq } = await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
+  await s.at(11 * 60_000, 'minute');
+  s.net.down = false;
+  await s.broker.tick('relay');
+  assert.equal(s.broker.snapshot().answers.find((a) => a.seq === seq).status, 410);
+  assert.equal(holds(s), 0);
+});
+

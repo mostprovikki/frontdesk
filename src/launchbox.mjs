@@ -3,7 +3,10 @@
 import fs from 'node:fs';
 
 export class LaunchBoxError extends Error {
-  constructor(status, message) { super(message); this.name = 'LaunchBoxError'; this.status = status; }
+  // `code` and `reason` are LaunchBox's own words for a refusal (its body's `code` and `error`).
+  constructor(status, message, { code = null, reason = null } = {}) {
+    super(message); this.name = 'LaunchBoxError'; this.status = status; this.code = code; this.reason = reason;
+  }
 }
 
 const PAUSE_MODES = ['off', 'hold'];
@@ -34,7 +37,10 @@ export function createLaunchBox({ url, tokenFile, fetchFn = fetch } = {}) {
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
-    if (!res.ok) throw new LaunchBoxError(res.status, `launchbox: ${method} ${path.split('?')[0]} ${res.status} ${data?.error || ''}`.trim());
+    if (!res.ok) {
+      const own = (v) => (typeof v === 'string' && v ? v : null);
+      throw new LaunchBoxError(res.status, `launchbox: ${method} ${path.split('?')[0]} ${res.status} ${data?.error || ''}`.trim(), { code: own(data?.code), reason: own(data?.error) });
+    }
     return data;
   }
 
@@ -53,7 +59,11 @@ export function createLaunchBox({ url, tokenFile, fetchFn = fetch } = {}) {
     usage: () => req('GET', '/api/usage'),
     stopRun: (runId) => req('POST', `/api/runs/${seg(runId)}/stop`),
     holdBead: (projectId, beadId) => req('POST', `/api/v2/projects/${seg(projectId)}/beads/${seg(beadId)}/hold`),
-    pollProject: (projectId) => req('POST', `/api/projects/${seg(projectId)}/poll`),
+    // Retry one handed-back bead now; `runId` is the hand-back the owner saw.
+    retryBead: (projectId, beadId, runId) => req('POST', `/api/v2/projects/${seg(projectId)}/beads/${seg(beadId)}/retry`, { runId }),
+    holdProject: (projectId) => req('POST', `/api/v2/projects/${seg(projectId)}/hold`),
+    // One argument only: the broker is never "at the Mac", so nothing here can send `atMac`.
+    unholdProject: (projectId) => req('DELETE', `/api/v2/projects/${seg(projectId)}/hold`),
     async pause(mode) {
       if (!PAUSE_MODES.includes(mode)) throw new LaunchBoxError(0, `launchbox: pause mode must be ${PAUSE_MODES.join(' or ')}`);
       return req('PUT', '/api/pause', { mode });

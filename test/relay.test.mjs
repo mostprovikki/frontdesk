@@ -99,6 +99,18 @@ test('an answer is queued and reaches the broker poll in order', async (t) => {
   assert.deepEqual(later.events, []);
 });
 
+test('an answer carries projectId and heldAt as strings or null', async (t) => {
+  const r = await start(); t.after(r.stop);
+  const H = '2026-12-19T09:10:00.000Z';
+  await r.call('POST', '/api/answer', { token: PHONE, body: { action: 'project.unhold', projectId: 'p1', heldAt: H } });
+  await r.call('POST', '/api/answer', { token: PHONE, body: { action: 'project.hold', projectId: 'p1', heldAt: null } });
+  await r.call('POST', '/api/answer', { token: PHONE, body: { action: 'project.hold', projectId: 7, heldAt: 1766135400000 } });
+  const { events } = await (await r.call('GET', '/b/poll?since=0', { token: BROKER })).json();
+  assert.deepEqual(events.map((e) => [e.action, e.projectId, e.heldAt]), [
+    ['project.unhold', 'p1', H], ['project.hold', 'p1', null], ['project.hold', null, null],
+  ]);
+});
+
 test('the relay does not judge an answer', async (t) => {
   const r = await start(); t.after(r.stop);
   await r.call('PUT', '/b/snapshot', { token: BROKER, body: SNAP });
