@@ -215,6 +215,16 @@ The POC's relay, changed into a mailbox:
 - TLS and a rate limit in front (Caddy), and the pairing rules the POC already has;
 - a heartbeat from the broker; the page shows "laptop offline since ..." after 3 minutes without one.
 
+**As built (2026-12-24; design `docs/superpowers/specs/2026-12-23-sealing-and-vps-design.md`):**
+
+- The relay holds one sealed snapshot and one queue of sealed answers. Results travel inside the
+  snapshot, named by the answer's own counter.
+- It serves no page. The page is on a separate static host and may call the relay from that one
+  origin only.
+- The rate limit and the queue cap are in the relay itself. Caddy is the standard image and adds TLS.
+- "Laptop offline" comes from the laptop's own time inside the sealed snapshot, not from the relay.
+- The same-Wi-Fi mode (`--lan`) is removed.
+
 ### 6.3 Page (on the iPhone)
 
 The POC's page, added to the Home Screen, plus:
@@ -232,6 +242,14 @@ At pairing, the page and the broker each make a key pair and exchange public key
 relay. Both show a short check code; the owner compares them once. All later messages are
 sealed with a key derived from that exchange. The relay holds only sealed data. This needs the
 relay's TLS address: the same-Wi-Fi test mode of the POC stays unsealed and is for dummy text only.
+
+**As built (2026-12-24, same design):**
+
+- The laptop sends a commitment first and reveals its key only after it holds the phone's. Both
+  sides show six letters and both confirm: "They match" on the phone, `y` at the Mac.
+- Every pairing gets a new phone token. `frontdesk pair --reset` cuts a lost phone off.
+- There is no unsealed mode and no switch for one. Without a pairing the broker publishes
+  nothing, and the phone sitting runs against the VPS.
 
 ### 6.5 LaunchBox changes
 

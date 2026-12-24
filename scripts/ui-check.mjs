@@ -1,14 +1,20 @@
 #!/usr/bin/env node
-// UI check of the phone page in WebKit at iPhone 14 size, against a relay on port 0 that this
-// script feeds with snapshots. Needs Playwright from ~/mydevelopment/skills.
+// UI check of the phone page in WebKit at iPhone 14 size, against a relay on port 0. This script is
+// also the test laptop: it pairs with the page through the relay with the laptop's own code, seals
+// snapshots and opens the page's answers. Needs Playwright from ~/mydevelopment/skills.
 //
 //   node scripts/ui-check.mjs [screenshot folder, default shots/]
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRelay } from '../relay/relay.mjs';
+import { makeKeyPair, exportPublic, deriveKeys, seal, open, nextCounter, isEnvelope } from '../relay/web/seal.js';
+import { runPairing } from '../src/pair.mjs';
+import { loadPairing } from '../src/pairing.mjs';
+import { createRelayClient } from '../src/relay-client.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(os.homedir(), 'mydevelopment/skills/package.json'));
@@ -21,10 +27,77 @@ const check = (name, ok, detail = '') => { if (!ok) failed++; console.log(`${ok 
 
 const PHONE = 'ui-check-phone-token', BROKER = 'ui-check-broker-token';
 let clock = Date.now();
-const relay = createRelay({ phoneToken: PHONE, brokerToken: BROKER, now: () => clock });
+// The page is served from a second local address, as it is in production: the relay serves none.
+// The static server answers settings.json with the relay's address and puts that address's origin
+// where index.html carries __RELAY_ORIGIN__.
+const pageServer = http.createServer((req, res) => {
+  const name = new URL(req.url, 'http://page').pathname;
+  pageLog.push(name);
+  const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/seal.js': 'seal.js', '/system.css': 'system.css' };
+  const types = { 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'seal.js': 'text/javascript; charset=utf-8', 'system.css': 'text/css; charset=utf-8' };
+  if (name === '/settings.json') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ relay: B })); }
+  if (!files[name]) { res.writeHead(404); return res.end('not found'); }
+  let body = fs.readFileSync(path.join(ROOT, 'relay/web', files[name]), 'utf8');
+  if (files[name] === 'index.html') body = body.replaceAll('__RELAY_ORIGIN__', new URL(B).origin);
+  res.writeHead(200, { 'content-type': types[files[name]], 'cache-control': 'no-store' });
+  res.end(body);
+});
+const pageLog = [], relayLog = [];
+await new Promise((r) => pageServer.listen(0, '127.0.0.1', r));
+const P = `http://127.0.0.1:${pageServer.address().port}`;
+let B = '';
+// The relay's clock is this script's, so a rate window may never end: the limits are loose.
+const relay = createRelay({ phoneToken: PHONE, brokerToken: BROKER, now: () => clock, allowOrigin: P, rate: { pairPerMin: 100000, perMin: 100000 } });
 await new Promise((r) => relay.server.listen(0, '127.0.0.1', r));
-const B = `http://127.0.0.1:${relay.server.address().port}`;
-const put = (snap) => fetch(`${B}/b/snapshot`, { method: 'PUT', headers: { authorization: `Bearer ${BROKER}`, 'content-type': 'application/json' }, body: JSON.stringify(snap) });
+B = `http://127.0.0.1:${relay.server.address().port}`;
+// What reached the relay: each request with its body, and the order of arrival and of answer.
+const reached = [];
+let order = 0;
+relay.server.on('request', (req, res) => {
+  relayLog.push(`${req.method} ${req.url}`);
+  const e = { method: req.method, path: new URL(req.url, 'http://relay').pathname, body: '', got: ++order, done: 0 };
+  reached.push(e);
+  req.on('data', (c) => { e.body += c; });
+  res.on('finish', () => { e.done = ++order; });
+});
+
+// ---- the test laptop ----------------------------------------------------------------------
+const until = async (what, ms = 8000) => {
+  for (const end = Date.now() + ms; Date.now() < end;) { const v = await what(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); }
+  return null;
+};
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fd-ui-'));
+let laptops = 0;
+// One `frontdesk pair` on the laptop: its code, the letters it says, and the answer to "y/N".
+async function startLaptop() {
+  const dir = path.join(temp, `laptop-${++laptops}`);
+  const said = [];
+  let answer;
+  const typed = new Promise((r) => { answer = r; });
+  let stopped = false; // a laptop left waiting would take the next pairing's key
+  const done = runPairing({ relay: createRelayClient({ url: B, token: BROKER }), dir, ask: () => typed, say: (l) => said.push(l), waitMs: 500, pageUrl: P, now: () => (stopped ? Infinity : Date.now()) });
+  const find = (re) => until(() => said.map((l) => re.exec(l)).find(Boolean)?.[1]);
+  const code = await find(/#pair=(\d{6})/);
+  // Ends the pairing with this answer to "y/N", also when the phone never sent its key.
+  const finish = async (typedLine) => { answer(typedLine); await Promise.race([done, new Promise((r) => setTimeout(r, 4000))]); stopped = true; return done; };
+  return { dir, code, finish, letters: () => find(/^Letters: (.+)$/) };
+}
+let laptop = null; // { pid, toPhone, toLaptop } of the pairing under check
+let lastN = 0;     // the last snapshot counter
+const putEnvelope = async (sealed) => {
+  const res = await fetch(`${B}/b/snapshot`, { method: 'PUT', headers: { authorization: `Bearer ${BROKER}`, 'content-type': 'application/json' }, body: JSON.stringify({ sealed }) });
+  if (!res.ok) throw new Error(`the relay answered ${res.status} to a snapshot`);
+};
+// A sealed snapshot, as the broker makes one: the laptop's time is now unless a check says otherwise.
+const put = async (snap, { laptopAt = Date.now(), keys = laptop, n } = {}) => {
+  const counter = n ?? (lastN = nextCounter(lastN, Date.now()));
+  await putEnvelope(await seal(keys.toPhone, { dir: 'to-phone', pid: keys.pid, n: counter }, { ...snap, laptopAt }));
+};
+// An answer as the laptop opens it, or null.
+const opened = async (envelope) => {
+  const r = await open(laptop.toLaptop, { dir: 'to-laptop', pid: laptop.pid, last: 0 }, envelope);
+  return r.ok ? r.value : null;
+};
 
 const code = (c) => c.repeat(32).slice(0, 32);
 const BLOCK = ' Create file\n sample.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n 1 sample\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to create sample.txt?\n 1. Yes\n 2. Yes, and switch to accept edits (auto-approve file edits and common\n file commands) for this session (shift+tab)\n 3. No';
@@ -64,30 +137,194 @@ const SNAP = {
   waiting: [{ projectName: 'notes-site', branch: 'bead/b-3', title: 'Add the export button' }],
   muteUntil: 0, hold: false,
 };
-await put(SNAP);
 
 const browser = await webkit.launch();
 const ctx = await browser.newContext({ ...devices['iPhone 14'] });
 const page = await ctx.newPage();
 const errors = [];
-const answers = [];
-page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-page.on('pageerror', (e) => errors.push(String(e)));
+const answers = []; // the bodies the page posted, as they left it
+const asked = new Set(); // every origin any page of this run sent a request to
+const watch = (pg) => {
+  pg.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  pg.on('pageerror', (e) => errors.push(String(e)));
+  pg.on('request', (r) => { try { asked.add(new URL(r.url()).origin); } catch { /* data: and the like */ } });
+};
+watch(page);
 page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/answer')) answers.push(JSON.parse(r.postData() || '{}')); });
-const lastAnswer = async (n) => { for (let i = 0; i < 50 && answers.length < n; i++) await page.waitForTimeout(100); return answers[n - 1]; };
+// The n-th answer as the laptop opens it, without the phone's time.
+const lastAnswer = async (n) => {
+  for (let i = 0; i < 50 && answers.length < n; i++) await page.waitForTimeout(100);
+  const value = answers[n - 1] && await opened(answers[n - 1].sealed);
+  if (!value) return value;
+  const { sentAt: _t, ...rest } = value;
+  return rest;
+};
+const counterOf = (n) => answers[n - 1]?.sealed?.n;
+const visible = (pg, sel) => pg.isVisible(sel);
+const text = async (pg, sel) => ((await pg.textContent(sel, { timeout: 2000 }).catch(() => '')) || '').trim();
+const see = (pg, sel, re, timeout = 8000) => pg.waitForFunction(([q, src]) => new RegExp(src).test(document.querySelector(q)?.textContent || ''), [sel, re.source], { timeout }).then(() => true, () => false);
+// What the page keeps: the localStorage keys and the IndexedDB keys.
+const kept = (pg) => pg.evaluate(() => new Promise((resolve, reject) => {
+  const req = indexedDB.open('frontdesk', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('kv');
+  req.onerror = () => reject(req.error);
+  req.onsuccess = () => {
+    const keys = req.result.transaction('kv').objectStore('kv').getAllKeys();
+    keys.onsuccess = () => { req.result.close(); resolve({ local: Object.keys(localStorage), db: keys.result }); };
+  };
+}));
+// What the page holds of the laptop: anything in the places a snapshot fills.
+const laptopShows = (pg) => pg.$$eval('#items > *, #notices > *, #sessions > *, #projects > *, #waiting > *, #recent > *, #nudgeTarget option', (els) => els.length);
+// A fresh phone: its own storage.
+const phone = async (url, init) => {
+  const c = await browser.newContext({ ...devices['iPhone 14'] });
+  if (init) await c.addInitScript(init);
+  const pg = await c.newPage();
+  watch(pg);
+  const calls = [];
+  pg.on('request', (r) => { if (r.url().startsWith(B)) calls.push(r.url()); });
+  await pg.goto(url);
+  return { pg, calls, close: () => c.close() };
+};
+// Types nothing: the link filled the code in. Taps Pair and waits for the letters.
+const tapPair = async (pg) => {
+  await pg.click('#pairBtn', { timeout: 5000 });
+  await pg.waitForSelector('#lettersView:not([hidden])', { timeout: 8000 });
+};
 const buttons = (sel) => page.$$eval(`${sel} button`, (bs) => bs.map((b) => b.textContent.trim()));
 
 try {
-  // Pairing.
-  const pairCode = relay.newPairingCode();
-  await page.goto(`${B}/#pair=${pairCode}`);
+  // No pairing on this phone and no pairing link: nothing to pair with here.
+  {
+    const x = await phone(P);
+    await x.pg.waitForSelector('#pairView:not([hidden])', { timeout: 8000 }).catch(() => {});
+    await x.pg.waitForTimeout(300);
+    const said = await text(x.pg, '#pairElsewhere');
+    check('a page with no keys and no pairing link offers no pairing and says to open Frontdesk from the Home Screen',
+      /Open Frontdesk from the Home Screen/.test(said) && await visible(x.pg, '#pairElsewhere') && !(await visible(x.pg, '#pairCode')) && !(await visible(x.pg, '#pairBtn')) && x.calls.length === 0,
+      `said=${said.slice(0, 100)} calls=${x.calls.length}`);
+    await x.close();
+  }
+
+  // The Home Screen page has no keys and no link at first, and it is where the owner pairs.
+  {
+    const lap = await startLaptop();
+    const x = await phone(P, () => Object.defineProperty(navigator, 'standalone', { get: () => true }));
+    await x.pg.waitForSelector('#pairForm:not([hidden])', { timeout: 8000 }).catch(() => {});
+    const offered = await visible(x.pg, '#pairCode') && await visible(x.pg, '#pairBtn') && !(await visible(x.pg, '#pairElsewhere'));
+    await x.pg.fill('#pairCode', lap.code, { timeout: 3000 }).catch(() => {});
+    await x.pg.click('#pairBtn', { timeout: 3000 }).catch(() => {});
+    await x.pg.waitForSelector('#lettersView:not([hidden])', { timeout: 8000 }).catch(() => {});
+    const mine = await text(x.pg, '#letters'), theirs = offered ? await lap.letters() : null;
+    check('the Home Screen page with no keys pairs by a typed code', offered && !!mine && mine === theirs, `offered=${offered} phone=${mine} laptop=${theirs}`);
+    await x.pg.click('#theyDiffer', { timeout: 3000 }).catch(() => {});
+    await x.pg.waitForSelector('#pairView:not([hidden])', { timeout: 8000 }).catch(() => {});
+    await x.pg.waitForTimeout(300);
+    check('after They differ the Home Screen page offers pairing again',
+      await visible(x.pg, '#pairView') && await visible(x.pg, '#pairCode') && !(await visible(x.pg, '#pairElsewhere')));
+    await lap.finish('n');
+    await x.close();
+  }
+
+  // A browser without its crypto (a plain http address).
+  {
+    const x = await phone(`${P}/#pair=123456`, () => Object.defineProperty(globalThis.crypto, 'subtle', { value: undefined }));
+    await see(x.pg, '#alertText', /https/);
+    await x.pg.waitForTimeout(300);
+    const said = await text(x.pg, '#alertText');
+    check('without crypto.subtle the page says sealing needs https',
+      /sealing needs https/.test(said) && !(await visible(x.pg, '#pairBtn')) && x.calls.length === 0, `said=${said.slice(0, 100)} calls=${x.calls.length}`);
+    await x.close();
+  }
+
+  // A relay that changes what the laptop revealed.
+  {
+    const lap = await startLaptop();
+    const x = await phone(`${P}/#pair=${lap.code}`);
+    await x.pg.route('**/api/pair/reveal*', async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      if (body.nonce) body.nonce = (body.nonce[0] === 'A' ? 'B' : 'A') + body.nonce.slice(1);
+      await route.fulfill({ response: res, json: body });
+    });
+    await x.pg.click('#pairBtn', { timeout: 5000 });
+    await see(x.pg, '#pairNote', /changed on the way/);
+    const said = await text(x.pg, '#pairNote');
+    const k = await kept(x.pg);
+    check('a reveal that does not match the commitment stops the pairing and says so',
+      /changed on the way/.test(said) && !(await visible(x.pg, '#lettersView')) && k.local.length === 0 && k.db.length === 0,
+      `said=${said.slice(0, 100)} kept=${JSON.stringify(k)}`);
+    await lap.finish('n');
+    await x.close();
+  }
+
+  // The owner sees other letters on the laptop. A snapshot is already there: none of it shows.
+  let stayedUntapped = false;
+  {
+    const lap = await startLaptop();
+    const x = await phone(`${P}/#pair=${lap.code}`);
+    await tapPair(x.pg);
+    await lap.finish('y');
+    await put(SNAP, { keys: await loadPairing(lap.dir) });
+    await x.pg.waitForTimeout(5500); // longer than one read of the state
+    stayedUntapped = await visible(x.pg, '#lettersView') && !(await visible(x.pg, '#mainView')) && await laptopShows(x.pg) === 0;
+    await x.pg.click('#theyDiffer', { timeout: 5000 }).catch(() => {});
+    await x.pg.waitForSelector('#pairView:not([hidden])', { timeout: 8000 }).catch(() => {});
+    await x.pg.waitForTimeout(500);
+    const k = await kept(x.pg);
+    check('They differ unpairs the phone and shows nothing of the laptop',
+      await visible(x.pg, '#pairView') && !(await visible(x.pg, '#mainView')) && !(await visible(x.pg, '#lettersView')) && await laptopShows(x.pg) === 0 && k.local.length === 0 && k.db.length === 0,
+      `kept=${JSON.stringify(k)}`);
+    await x.close();
+  }
+
+  // Pairing. The relay still holds the snapshot of the pairing above, which this phone cannot open.
+  const lap = await startLaptop();
+  const fromHere = reached.length;
+  await page.goto(`${P}/#pair=${lap.code}`);
   await page.waitForSelector('#pairView:not([hidden])');
-  check('pair view shows, code pre-filled', (await page.inputValue('#pairCode')) === pairCode);
+  check('pair view shows, code pre-filled', (await page.inputValue('#pairCode')) === lap.code);
   await page.screenshot({ path: path.join(OUT, '01-pair.png') });
-  await page.click('#pairBtn');
-  await page.waitForSelector('#mainView:not([hidden])');
-  await page.waitForSelector('#item-d1');
+  await tapPair(page);
+  const mine = await text(page, '#letters'), theirs = await lap.letters();
+  check('pairing shows six letters and they match the laptop\'s', /^[A-HJ-NP-Z]{3} [A-HJ-NP-Z]{3}$/.test(mine) && mine === theirs, `phone=${mine} laptop=${theirs}`);
+  await page.screenshot({ path: path.join(OUT, '01b-letters.png') });
+
+  const pairAsk = reached.slice(fromHere).find((e) => e.method === 'POST' && e.path === '/api/pair');
+  const keySent = reached.slice(fromHere).find((e) => e.method === 'POST' && e.path === '/api/pair/key');
+  check('the phone sends its key only after it has the commitment',
+    !!pairAsk && !!keySent && Object.keys(JSON.parse(pairAsk.body)).join() === 'code' && pairAsk.done > 0 && keySent.got > pairAsk.done,
+    `pair body fields=${pairAsk && Object.keys(JSON.parse(pairAsk.body)).join()} key after the answer=${!!(pairAsk && keySent && keySent.got > pairAsk.done)}`);
+
+  await lap.finish('y');
+  laptop = await loadPairing(lap.dir);
+  await page.click('#theyMatch');
+  await page.waitForTimeout(5500);
+  const stayedTapped = await visible(page, '#lettersView') && !(await visible(page, '#mainView')) && await laptopShows(page) === 0;
+  await put(SNAP);
+  await page.waitForSelector('#mainView:not([hidden])', { timeout: 9000 }).catch(() => {});
+  check('the letters stay until They match is tapped and the first sealed snapshot opens',
+    stayedUntapped && stayedTapped && await visible(page, '#mainView') && !(await visible(page, '#lettersView')), `untapped=${stayedUntapped} tapped=${stayedTapped}`);
+  await page.waitForSelector('#item-d1', { timeout: 9000 }).catch(() => {});
   await page.screenshot({ path: path.join(OUT, '02-main.png'), fullPage: true });
+  check('a sealed snapshot opens, and every earlier check passes on it', !!(await page.$('#item-d1')) && !(await visible(page, '#alert')), await text(page, '#alertText'));
+  const held0 = await kept(page);
+  const exportable = await page.evaluate(() => new Promise((resolve) => {
+    const req = indexedDB.open('frontdesk', 1);
+    req.onsuccess = () => { const g = req.result.transaction('kv').objectStore('kv').get('pairing'); g.onsuccess = () => { req.result.close(); resolve(g.result.privateKey.extractable); }; };
+  }));
+  check('the phone keeps a private key that cannot be exported, and only the token in localStorage',
+    exportable === false && held0.local.join() === 'frontdeskToken' && held0.db.sort().join() === 'counters,pairing', `extractable=${exportable} kept=${JSON.stringify(held0)}`);
+
+  // The page reads the same snapshot every 5 seconds, and again after a reload.
+  const reads = () => reached.filter((e) => e.method === 'GET' && e.path === '/api/state' && e.done).length;
+  const seenReads = reads();
+  await until(() => reads() >= seenReads + 2, 12_000);
+  await page.waitForTimeout(200);
+  check('the same snapshot read twice shows with no error', reads() >= seenReads + 2 && !!(await page.$('#item-d1')) && !(await visible(page, '#alert')) && /Live/.test(await text(page, '#connText')), await text(page, '#alertText'));
+  await page.reload();
+  await page.waitForSelector('#item-d1', { timeout: 9000 }).catch(() => {});
+  check('after a reload the current snapshot shows', !!(await page.$('#item-d1')) && await visible(page, '#mainView') && !(await visible(page, '#alert')), await text(page, '#alertText'));
 
   // A dialog: its block in a mono block, Allow and Deny at thumb size.
   check('the dialog block shows in a mono block', /Create file[\s\S]*3\. No/.test(await page.textContent('#item-d1 .snippet').catch(() => '')));
@@ -111,9 +348,9 @@ try {
   const reply = await lastAnswer(2);
   check('Send posts session.reply with the text', reply && reply.action === 'session.reply' && reply.id === 't1' && reply.code === code('b') && reply.text === 'The second, "2" $(not a command) 🚀', JSON.stringify(reply));
 
-  // The broker refused the reply (seq 2 at the relay): the card says so and can be used again.
+  // The broker refused the reply (the second answer): the card says so and can be used again.
   await page.waitForFunction(() => /Sent at/.test(document.querySelector('#item-t1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
-  await put({ ...SNAP, answers: [{ seq: 2, ok: false, status: 409, error: 'the session is working', at: clock }] });
+  await put({ ...SNAP, answers: [{ n: counterOf(2), ok: false, status: 409, error: 'the session is working', at: clock }] });
   await page.waitForFunction(() => /Not done/.test(document.querySelector('#item-t1')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   check('a refused answer says why, and the card can be used again',
     /Not done: the session is working/.test(await page.textContent('#item-t1')) && !(await page.$eval('#item-t1 textarea', (e) => e.disabled)));
@@ -175,9 +412,9 @@ try {
   await page.click('#proj-p1 button').catch(() => {});
   const held = await lastAnswer(before + 1);
   check('the second tap posts project.hold with no hold time', same(held, { action: 'project.hold', projectId: 'p1', heldAt: null }), JSON.stringify(held));
-  // The broker refused it (its number at the relay is the count of answers so far).
+  // The broker refused it (the latest answer).
   await page.waitForFunction(() => /Sent at/.test(document.querySelector('#proj-p1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
-  await put({ ...SNAP, answers: [{ seq: answers.length, ok: false, status: 409, error: 'the project is already on hold', at: clock }] });
+  await put({ ...SNAP, answers: [{ n: counterOf(answers.length), ok: false, status: 409, error: 'the project is already on hold', at: clock }] });
   await page.waitForFunction(() => /Not done/.test(document.querySelector('#proj-p1')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   check('a refused project action says why, and the button works again',
     /Not done: the project is already on hold/.test(await rowText('p1')) && (await page.$eval('#proj-p1 button', (e) => !e.disabled).catch(() => false)), (await rowText('p1')).slice(0, 160));
@@ -203,12 +440,47 @@ try {
   const retried = await lastAnswer(before + 1);
   check('Retry now posts bead.retry for the card', retried && retried.action === 'bead.retry' && retried.id === 'b1', JSON.stringify(retried));
   await page.waitForFunction(() => /Sent at/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
-  await put({ ...SNAP, answers: [{ seq: answers.length, ok: false, status: 409, error: `not now: project is on hold since ${H1}`, at: clock }] });
+  await put({ ...SNAP, answers: [{ n: counterOf(answers.length), ok: false, status: 409, error: `not now: project is on hold since ${H1}`, at: clock }] });
   await page.waitForFunction(() => /Not done/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   const localH1 = await page.evaluate((iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), H1);
   const refusedText = (await page.textContent('#item-b1').catch(() => '')) || '';
   check('a refusal shows a time in the phone\'s own time, not in UTC', refusedText.includes(`not now: project is on hold since ${localH1}`) && !/\d{4}-\d\d-\d\dT/.test(refusedText), refusedText.slice(-140));
   await put(SNAP);
+
+  // A sent answer whose result never comes (the snapshot keeps the last 20 results) works again after 10 minutes.
+  const jump = async () => { clock += 601_000; await put(SNAP); };
+  const holdTwice = async (id) => { await page.click(`#proj-${id} button`).catch(() => {}); await page.click(`#proj-${id} button`).catch(() => {}); };
+  const NORESULT = 'No result came';
+  before = answers.length;
+  await holdTwice('p5');
+  await lastAnswer(before + 1);
+  await page.waitForFunction(() => /Sent at/.test(document.querySelector('#proj-p5')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  const offBefore = await page.$eval('#proj-p5 button', (e) => e.disabled).catch(() => false);
+  await jump();
+  await page.waitForFunction(() => document.querySelector('#proj-p5 button') && !document.querySelector('#proj-p5 button').disabled, null, { timeout: 9000 }).catch(() => {});
+  check('a sent project row with no result works again after 10 minutes',
+    offBefore && (await page.$eval('#proj-p5 button', (e) => !e.disabled).catch(() => false)) && (await rowText('p5')).includes(NORESULT), (await rowText('p5')).slice(0, 160));
+
+  before = answers.length;
+  await page.click('#item-b1 button:has-text("Skip")').catch(() => {});
+  await lastAnswer(before + 1);
+  await page.waitForFunction(() => /Sent at/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  const cardOff = await page.$$eval('#item-b1 button', (bs) => bs.length > 0 && bs.every((b) => b.disabled));
+  await jump();
+  await page.waitForFunction(() => /No result came/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 9000 }).catch(() => {});
+  check('a sent card with no result works again after 10 minutes',
+    cardOff && (await page.$$eval('#item-b1 button', (bs) => bs.length > 0 && bs.every((b) => !b.disabled))) && /No result came/.test(await page.textContent('#item-b1')), (await page.textContent('#item-b1')).slice(-120));
+
+  before = answers.length;
+  await holdTwice('p5');
+  await lastAnswer(before + 1);
+  await page.waitForFunction(() => /Sent at/.test(document.querySelector('#proj-p5')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  await put({ ...SNAP, answers: [{ n: counterOf(answers.length), ok: true, status: 200, at: clock }] });
+  await page.waitForFunction(() => /Done at/.test(document.querySelector('#proj-p5')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  const doneShown = /Done at/.test(await rowText('p5'));
+  await jump();
+  await page.waitForFunction(() => !/Done at/.test(document.querySelector('#proj-p5')?.textContent || ''), null, { timeout: 9000 }).catch(() => {});
+  check('a Done at line on a project row goes after 10 minutes', doneShown && !/Done at/.test(await rowText('p5')), (await rowText('p5')).slice(0, 160));
 
   // Closed items show as text, without buttons.
   const recent = await page.textContent('#recent');
@@ -249,15 +521,87 @@ try {
   check('the empty state says what happens next', /Nothing needs you/.test(await page.textContent('#items')) && /push/.test(await page.textContent('#items')));
   await page.screenshot({ path: path.join(OUT, '04-empty.png'), fullPage: true });
 
-  // Offline: no snapshot for over 180 s.
-  const seen = clock;
-  clock += 181_000;
-  await page.waitForFunction(() => !document.querySelector('#alert').hidden, null, { timeout: 8000 }).catch(() => {});
+  // An answer leaves the phone as an envelope, with its own time and a counter above the last.
+  await put(SNAP);
+  before = answers.length;
+  const tapped = Date.now();
+  await page.click('#muteResume');
+  await lastAnswer(before + 1);
+  const wire = answers[before], inside = wire && await opened(wire.sealed);
+  check('an answer leaves the phone sealed, with its own time and counter',
+    !!wire && Object.keys(wire).join() === 'sealed' && isEnvelope(wire.sealed) && wire.sealed.pid === laptop.pid && !JSON.stringify(wire).includes('policy.')
+    && inside?.action === 'policy.resume' && inside.sentAt >= tapped - 1000 && inside.sentAt <= Date.now() + 1000 && wire.sealed.n > counterOf(before),
+    JSON.stringify(inside));
+
+  // The first of two taps is slow on its way: the second waits for it.
+  let slowed = false;
+  await page.route('**/api/answer', async (route) => {
+    if (route.request().method() === 'POST' && !slowed) { slowed = true; await new Promise((r) => setTimeout(r, 1500)); }
+    await route.continue();
+  });
+  const arrivedFrom = reached.length;
+  await page.click('#muteHour');
+  await page.click('#muteResume');
+  const arrived = () => reached.slice(arrivedFrom).filter((e) => e.method === 'POST' && e.path === '/api/answer' && e.done);
+  await until(() => arrived().length >= 2);
+  await page.unroute('**/api/answer');
+  const two = [];
+  for (const e of arrived()) { const sealed = JSON.parse(e.body).sealed; two.push({ n: sealed.n, action: (await opened(sealed))?.action }); }
+  check('two quick taps arrive in order', slowed && two.length === 2 && two[0].action === 'policy.mute' && two[1].action === 'policy.resume' && two[1].n > two[0].n, JSON.stringify(two));
+
+  // A result is the page's own only when it names the answer's counter.
+  await put(SNAP);
+  await page.selectOption('#nudgeTarget', 'w1:p1');
+  await page.fill('#nudgeText', 'Run the tests again.');
+  before = answers.length;
+  await page.click('#nudgeSend');
+  await lastAnswer(before + 1);
+  await see(page, '#nudgeNote', /Sent at/);
+  const mineN = counterOf(before + 1);
+  const seqAtRelay = reached.filter((e) => e.method === 'POST' && e.path === '/api/answer').length;
+  await put({ ...SNAP, answers: [{ n: mineN + 1, ok: false, status: 409, error: 'another answer', at: clock }, { n: seqAtRelay, seq: seqAtRelay, ok: false, status: 409, error: 'another answer', at: clock }] });
+  await page.waitForTimeout(5500);
+  const untouched = /Sent at/.test(await text(page, '#nudgeNote'));
+  await put({ ...SNAP, answers: [{ n: mineN, ok: true, status: 200, at: clock }] });
+  await see(page, '#nudgeNote', /Delivered/);
+  check('a result is matched by the answer\'s counter', untouched && /Delivered to the session/.test(await text(page, '#nudgeNote')), `untouched=${untouched} now=${await text(page, '#nudgeNote')}`);
+
+  // Offline: the sealed laptop time is over 180 s old, though the relay heard from the laptop just now.
+  const seen = Date.now() - 181_000;
+  await put(SNAP, { laptopAt: seen });
+  await see(page, '#connText', /Laptop offline/);
   const seenText = await page.evaluate((ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), seen);
-  const alert = await page.textContent('#alert');
-  check('offline shows the banner with the time the laptop was last seen', alert.includes(seenText) && /laptop/i.test(alert), alert.trim().slice(0, 160));
+  const alert = await text(page, '#alert');
+  check('offline comes from the sealed laptop time', await visible(page, '#alert') && alert.includes(seenText) && /laptop/i.test(alert) && (await text(page, '#connText')) === 'Laptop offline', alert.slice(0, 160));
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: path.join(OUT, '05-offline.png') });
+
+  // An older snapshot than the one shown: refused, also after a reload.
+  await put(SNAP);
+  await see(page, '#connText', /Live/);
+  const OLD = { ...SNAP, items: [{ ...SNAP.items[0], id: 'old1', title: 'An older report' }] };
+  await put(OLD, { n: lastN - 60_000 });
+  await see(page, '#alertText', /older/);
+  const oldSaid = await text(page, '#alertText'), oldConn = await text(page, '#connText');
+  const keptItems = !!(await page.$('#item-d1')) && !(await page.$('#item-old1'));
+  await page.reload();
+  await see(page, '#alertText', /older/);
+  check('an older snapshot is refused with its own text, not as laptop offline',
+    /older report/.test(oldSaid) && oldConn !== 'Laptop offline' && !/has not reported/.test(oldSaid) && keptItems && /older report/.test(await text(page, '#alertText')) && !(await page.$('#item-old1')),
+    `conn=${oldConn} said=${oldSaid.slice(0, 120)}`);
+  await put(SNAP);
+  await page.waitForSelector('#item-d1', { timeout: 9000 }).catch(() => {});
+
+  // A snapshot sealed with other keys.
+  const one = await makeKeyPair(), other = await makeKeyPair();
+  const onePub = await exportPublic(one.publicKey), otherPub = await exportPublic(other.publicKey);
+  await put(SNAP, { keys: await deriveKeys(one.privateKey, otherPub, onePub, otherPub), n: lastN + 1 });
+  await see(page, '#alertText', /no longer matches/);
+  const mismatch = await text(page, '#alertText');
+  check('a key that no longer matches says to pair again',
+    /key no longer matches the laptop/.test(mismatch) && /[Pp]air again/.test(mismatch) && await visible(page, '#pairCode') && !(await visible(page, '#mainView')), mismatch.slice(0, 160));
+  await put(SNAP);
+  await page.waitForSelector('#mainView:not([hidden])', { timeout: 9000 }).catch(() => {});
 
   // The relay cannot be reached.
   await page.route('**/api/state', (r) => r.abort());
@@ -266,23 +610,72 @@ try {
   await page.unroute('**/api/state');
 
   // A token the relay rejects sends the page back to pairing.
+  const realToken = await page.evaluate(() => localStorage.getItem('frontdeskToken'));
   await page.evaluate(() => localStorage.setItem('frontdeskToken', 'not-a-real-token'));
   await page.reload();
   await page.waitForSelector('#pairView:not([hidden])', { timeout: 8000 }).catch(() => {});
-  check('a rejected token returns to pairing', !(await page.$eval('#pairView', (e) => e.hidden)));
+  check('a rejected token returns to pairing', !(await page.$eval('#pairView', (e) => e.hidden)) && await visible(page, '#pairCode'));
 
-  const html = fs.readFileSync(path.join(ROOT, 'relay/web/index.html'), 'utf8');
+  // Unpair, from a paired page again.
+  await page.evaluate((t) => localStorage.setItem('frontdeskToken', t), realToken);
+  await put(SNAP);
+  await page.reload();
+  await page.waitForSelector('#mainView:not([hidden])', { timeout: 9000 }).catch(() => {});
+  await page.click('.setup summary', { timeout: 5000 });
+  await page.click('#unpair:has-text("Unpair this phone")', { timeout: 5000 });
+  await page.waitForSelector('#pairView:not([hidden])', { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const gone = await kept(page);
+  check('Unpair this phone removes the token, the keys and the counters',
+    gone.local.length === 0 && gone.db.length === 0 && await visible(page, '#pairView') && !(await visible(page, '#mainView')) && await laptopShows(page) === 0, JSON.stringify(gone));
+
+  const html = fs.readFileSync(path.join(ROOT, 'relay/web/index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(ROOT, 'relay/web/app.js'), 'utf8');
   const hex = html.match(/#[0-9A-Fa-f]{3,6}\b/g) || [];
   check('no literal hex colour in the page', hex.length === 0, hex.join(' '));
   const sizes = [...new Set((html.match(/font-size: *[0-9.]+px/g) || []).map((s) => s.replace(/.*: */, '')))];
   const scale = ['10px', '10.5px', '11px', '11.5px', '12px', '12.5px', '13px', '13.5px', '14.5px', '15px', '17px', '22px', '24px', '27px'];
   check('font sizes are on the closed scale', sizes.every((s) => scale.includes(s)), sizes.join(' '));
-  check('no page errors', errors.filter((e) => !/Failed to load resource|aborted|cancelled|access control|fonts\.googleapis/i.test(e)).length === 0, errors.join(' | ').slice(0, 300));
+  // The page: no inline script, a Content-Security-Policy, and no violation reported in the console.
+  await page.unroute('**/api/state').catch(() => {});
+  const policy = await page.$eval('meta[http-equiv="Content-Security-Policy"]', (m) => m.content).catch(() => '');
+  const inline = await page.$$eval('script:not([src])', (ss) => ss.length);
+  const scriptSrc = (policy.match(/script-src([^;]*)/) || [])[1] || '';
+  const violations = errors.filter((e) => /content security policy|refused to (load|connect|execute|apply)/i.test(e));
+  check('the page has no inline script and carries a Content-Security-Policy',
+    inline === 0 && /'self'/.test(scriptSrc) && !/unsafe-inline|unsafe-eval|\*/.test(scriptSrc) && policy.includes(`connect-src 'self' ${new URL(B).origin}`) && !policy.includes('__RELAY_ORIGIN__') && violations.length === 0,
+    `inline=${inline} policy=${policy.slice(0, 200)} violations=${violations.join(' | ').slice(0, 200)}`);
+  // The page fetches from its own host and the relay, and from nowhere else: no font host, no
+  // style host. Its policy names no other host either, and it links to none.
+  const others = [...asked].filter((o) => o !== P && o !== new URL(B).origin);
+  const named = (policy.match(/https?:\/\/[^\s;']+/g) || []).filter((h) => h !== new URL(B).origin);
+  const linked = await page.$$eval('link[href], script[src], img[src]', (els) => els.map((e) => e.getAttribute('href') || e.getAttribute('src')).filter((u) => /^(https?:)?\/\//.test(u)));
+  check('the page asks no host but its own and the relay', others.length === 0 && named.length === 0 && linked.length === 0,
+    `asked=${others.join(' ')} policy names=${named.join(' ')} links=${linked.join(' ')}`.slice(0, 300));
+  const apiOnRelay = relayLog.filter((l) => /^[A-Z]+ \/api\//.test(l));
+  const apiOnPage = pageLog.filter((n) => n.startsWith('/api/'));
+  check('the page talks only to the relay named in settings.json', apiOnRelay.length > 0 && apiOnPage.length === 0 && pageLog.includes('/settings.json'),
+    `relay /api requests ${apiOnRelay.length}, page-server /api requests ${apiOnPage.length}`);
+
+  // Without a readable settings.json the page says so and does nothing else.
+  const lone = await ctx.newPage();
+  const loneCalls = [];
+  lone.on('request', (r) => { if (r.url().startsWith(B)) loneCalls.push(r.url()); });
+  await lone.route('**/settings.json', (r) => r.fulfill({ status: 404, body: 'no' }));
+  await lone.goto(P);
+  await lone.waitForFunction(() => !document.querySelector('#alert').hidden, null, { timeout: 8000 }).catch(() => {});
+  await lone.waitForTimeout(500);
+  check('a page without a readable settings.json says so and calls nothing',
+    /settings\.json/.test(await lone.textContent('#alertText')) && loneCalls.length === 0, (await lone.textContent('#alertText')).slice(0, 120) + ` calls=${loneCalls.length}`);
+  await lone.close();
+
+  check('no page errors', errors.filter((e) => !/Failed to load resource|aborted|cancelled|access control/i.test(e)).length === 0, errors.join(' | ').slice(0, 300));
 } catch (e) {
   check('the check ran to the end', false, e.message.slice(0, 300));
 } finally {
   await browser.close();
   await relay.close();
+  pageServer.close(); pageServer.closeAllConnections?.();
+  fs.rmSync(temp, { recursive: true, force: true });
 }
 console.log(failed ? `${failed} check(s) FAILED` : 'all checks passed');
 process.exit(failed ? 1 : 0);

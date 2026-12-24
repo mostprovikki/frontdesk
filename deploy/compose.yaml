@@ -1,0 +1,67 @@
+# Three services. Only caddy publishes ports. Names and the bark prefix come from ~/frontdesk/.env,
+# written by deploy.sh; image names from versions.env.
+name: frontdesk
+
+services:
+  caddy:
+    image: ${CADDY_IMAGE}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - RELAY_NAME=${RELAY_NAME}
+      - PUSH_NAME=${PUSH_NAME}
+      - BARK_PREFIX=${BARK_PREFIX}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - relay
+      - bark
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "7"
+
+  relay:
+    image: ${NODE_IMAGE}
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /app
+    command: ["node", "relay/relay.mjs"]
+    environment:
+      - FRONTDESK_RELAY_CONFIG=/data/config.json
+      - FRONTDESK_RELAY_PORT=8787
+    volumes:
+      - ../relay:/app/relay:ro
+      - relay-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "7"
+
+  bark:
+    image: ${BARK_IMAGE}
+    restart: unless-stopped
+    environment:
+      - BARK_SERVER_URL_PREFIX=/${BARK_PREFIX}
+      - BARK_SERVER_PROXY_HEADER=X-Forwarded-For
+    volumes:
+      - bark-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "7"
+
+volumes:
+  relay-data:
+    name: frontdesk-relay-data
+  bark-data:
+    name: frontdesk-bark-data
+  caddy-data:
+  caddy-config:

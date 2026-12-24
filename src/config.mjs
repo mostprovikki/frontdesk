@@ -25,9 +25,14 @@ export function ensurePrivate(file) {
   fs.chmodSync(file, 0o600);
 }
 
-export function loadConfig({ home = process.env.FRONTDESK_HOME || path.join(os.homedir(), '.frontdesk'), profile = 'personal' } = {}) {
+// The profile's folder, without reading its config (which may not parse).
+export function profileDir({ home = process.env.FRONTDESK_HOME || path.join(os.homedir(), '.frontdesk'), profile = 'personal' } = {}) {
   if (!/^[A-Za-z0-9_-]+$/.test(profile)) throw new Error(`config: bad profile name ${JSON.stringify(profile)}`);
-  const dir = path.join(expandHome(home), profile);
+  return path.join(expandHome(home), profile);
+}
+
+export function loadConfig({ home, profile = 'personal' } = {}) {
+  const dir = profileDir({ home, profile });
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, 'config.json');
   if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify(DEFAULTS, null, 2) + '\n', { mode: 0o600 });

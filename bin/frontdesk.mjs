@@ -2,28 +2,32 @@
 // frontdesk: reaches the owner on the phone when a coding agent on this Mac needs them.
 //
 //   frontdesk run                          the broker (polls herdr, LaunchBox, the relay; listens on nothing)
-//   frontdesk pair                         a pairing code for the phone page
+//   frontdesk pair [--reset]               pair the phone (six letters to compare); --reset cuts the old phone off first
 //   frontdesk status                       what the broker last saw
 //   frontdesk notify <urgent|normal|low> "<title>"   raise an item
 //   frontdesk mute <minutes>               no pushes for 1 to 1440 minutes
 //   frontdesk hold                         no pushes, and LaunchBox paused in hold mode
 //   frontdesk resume                       undo mute and hold
+//   frontdesk service install | uninstall | status   the broker as a launchd service (starts at login)
 //
 // notify, mute, hold and resume leave a file in the profile's spool for the running broker.
 // The profile folder is FRONTDESK_HOME (default ~/.frontdesk) plus /personal.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from '../src/config.mjs';
+import { loadConfig, profileDir } from '../src/config.mjs';
 import { createSpool } from '../src/spool.mjs';
+import readline from 'node:readline';
+import { loadPairing } from '../src/pairing.mjs';
+import { quietRepeats } from '../src/quiet.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const USAGE = 'usage: frontdesk run | pair | status | notify <urgent|normal|low> "<title>" | mute <minutes> | hold | resume';
+const USAGE = 'usage: frontdesk run | pair [--reset] | status | notify <urgent|normal|low> "<title>" | mute <minutes> | hold | resume | service install|uninstall|status';
 const fail = (msg, code = 2) => { console.error(`frontdesk: ${msg}`); process.exit(code); };
 
 // The broker's relay token: the profile config, else the local relay's own config file when the
 // relay runs on this Mac (the development setup).
-function brokerToken(cfg) {
+function brokerToken(cfg, stop = (msg) => fail(msg, 1)) {
   if (cfg.relay.brokerToken) return cfg.relay.brokerToken;
   const local = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(cfg.relay.url);
   const file = path.join(ROOT, 'relay', 'config.json');
@@ -31,16 +35,12 @@ function brokerToken(cfg) {
     const token = JSON.parse(fs.readFileSync(file, 'utf8')).brokerToken;
     if (token) return token;
   }
-  return fail(`no relay token: set relay.brokerToken in ${cfg.file}`, 1);
+  return stop(`no relay token: set relay.brokerToken in ${cfg.file}`);
 }
 
-async function publicUrl(cfg) {
-  if (cfg.publicUrl) return cfg.publicUrl.replace(/\/+$/, '');
-  const { lanAddresses } = await import('../relay/relay.mjs');
-  const port = new URL(cfg.relay.url).port || '43000';
-  const lan = lanAddresses()[0];
-  return lan ? `http://${lan}:${port}` : cfg.relay.url.replace(/\/+$/, '');
-}
+// The address of the phone page, or nothing when the profile names none. The relay serves no
+// page, so a push then carries no link.
+const publicUrl = (cfg) => String(cfg.publicUrl || '').replace(/\/+$/, '');
 
 async function runBroker(cfg) {
   const [{ loadPolicy }, { createHerdr }, { createHerdrWatcher }, { createLaunchBox }, { createLaunchBoxWatcher },
@@ -49,7 +49,9 @@ async function runBroker(cfg) {
     import('../src/watch-launchbox.mjs'), import('../src/items.mjs'), import('../src/audit.mjs'), import('../src/actions.mjs'),
     import('../src/relay-client.mjs'), import('../src/broker.mjs'), import('../src/bark.mjs'), import('../src/presence.mjs'),
   ]);
-  const log = (msg) => console.log(`${new Date().toLocaleTimeString()}  ${msg}`);
+  // The same line again within a minute is left out and counted: a relay that cannot be reached
+  // would otherwise write a line every two seconds into the service's log.
+  const log = quietRepeats((msg) => console.log(`${new Date().toLocaleTimeString()}  ${msg}`));
   // One broker per profile: two would push twice and overwrite each other's items.
   const { acquireLock } = await import('../src/lock.mjs');
   const lock = acquireLock(path.join(cfg.dir, 'broker.lock'));
@@ -68,7 +70,7 @@ async function runBroker(cfg) {
   const mute = { until: 0 };
   const actions = createActions({ herdr, lb, items, cfg, mute, audit });
   const relay = createRelayClient({ url: cfg.relay.url, token: brokerToken(cfg) });
-  const config = { ...cfg, publicUrl: await publicUrl(cfg) };
+  const config = { ...cfg, publicUrl: publicUrl(cfg) };
   // A push that does not reach Bark throws, so the broker retries it and shows the failure.
   const push = async (p) => {
     if (!cfg.bark.deviceKey) throw new Error(`no Bark device key in ${cfg.file}`);
@@ -80,16 +82,18 @@ async function runBroker(cfg) {
     cfg: config, herdrWatcher, lbWatcher, lb, items, actions, policy, mute, relay, push,
     idle: () => idleSeconds(), spool: createSpool({ dir: cfg.spoolDir }), log,
   });
-  log(`broker: profile ${cfg.profile}, ${cfg.folders.length} folder(s), relay ${cfg.relay.url}, page ${config.publicUrl}`);
+  log(`broker: profile ${cfg.profile}, ${cfg.folders.length} folder(s), relay ${cfg.relay.url}, page ${config.publicUrl || `not set: pushes carry no link until publicUrl is set in ${cfg.file}`}`);
   broker.start();
   const stop = () => { broker.stop(); process.exit(0); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 }
 
-function status(cfg) {
+async function status(cfg) {
   const file = path.join(cfg.dir, 'snapshot.json');
-  if (!fs.existsSync(file)) fail(`no snapshot yet in ${file}: is the broker running?`, 1);
+  // Without a pairing the broker sends the phone nothing and performs nothing.
+  const unpaired = (await loadPairing(cfg.dir)) === null ? 'not paired with a phone: run frontdesk pair' : null;
+  if (!fs.existsSync(file)) fail(`no snapshot yet in ${file}: is the broker running?${unpaired ? `\n${unpaired}` : ''}`, 1);
   const s = JSON.parse(fs.readFileSync(file, 'utf8'));
   const ago = Math.round((Date.now() - s.laptopAt) / 1000);
   const mute = s.hold ? 'hold' : s.muteUntil > Date.now() ? `muted until ${new Date(s.muteUntil).toLocaleTimeString()}` : 'not muted';
@@ -97,22 +101,63 @@ function status(cfg) {
   lines.push(`sessions: ${(s.agents || []).map((a) => `${a.name || a.folder} ${a.status}`).join(', ') || 'none'}`);
   if (s.projects?.length) lines.push(`projects: ${s.projects.map((p) => `${p.name} ${p.state} (${p.running} running, ${p.ready} ready)`).join(', ')}`);
   if (s.pushFailingSince) lines.push(`pushes failing since ${new Date(s.pushFailingSince).toLocaleTimeString()}: ${s.pushError || 'unknown error'}`);
+  if (unpaired) lines.unshift(unpaired);
   lines.push(`needs you: ${(s.items || []).length}`);
   for (const i of s.items || []) lines.push(`  ${i.id}  ${i.kind.padEnd(6)} ${i.title}`);
   console.log(lines.join('\n'));
 }
 
+async function pair(args) {
+  const unknown = args.find((a) => a !== '--reset');
+  if (unknown) fail(`pair: unknown argument ${unknown}`);
+  const reset = args.includes('--reset');
+  const [{ pairCommand, cutOff }, { createRelayClient }] = await Promise.all([import('../src/pair.mjs'), import('../src/relay-client.mjs')]);
+  // A reset cuts the old phone off on this Mac first: before the config is read (it may not
+  // parse), and whatever it says.
+  if (reset) cutOff(profileDir());
+  const stop = (msg) => fail(reset ? `${msg}\nThe old phone can no longer be answered from this Mac. The relay's reset is still owed: run frontdesk pair again once that is fixed.` : msg, 1);
+  let cfg;
+  try { cfg = loadConfig(); } catch (e) { stop(e.message); }
+  if (!cfg.publicUrl) stop(`pair: set publicUrl (the address of the phone page) in ${cfg.file}`);
+  const relay = createRelayClient({ url: cfg.relay.url, token: brokerToken(cfg, stop) });
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const ask = (q) => new Promise((resolve) => { rl.once('close', () => resolve('')); rl.question(`${q} `, resolve); });
+  try {
+    const r = await pairCommand({ relay, dir: cfg.dir, reset, ask, say: (l) => console.log(l), pageUrl: cfg.publicUrl });
+    process.exit(r.ok ? 0 : 1);
+  } finally { rl.close(); }
+}
+
+async function service(args) {
+  const [action] = args;
+  if (args.length !== 1 || !['install', 'uninstall', 'status'].includes(action)) fail('service: install, uninstall or status');
+  const [svc, { run }] = await Promise.all([import('../src/service.mjs'), import('../src/exec.mjs')]);
+  const exec = (file, argv) => run(file, argv, { timeoutMs: 30_000 });
+  if (action === 'install') {
+    const cfg = loadConfig();
+    const home = process.env.FRONTDESK_HOME ? path.resolve(path.dirname(cfg.dir)) : undefined;
+    const r = await svc.install({ exec, herdrBin: cfg.herdrBin, home, logFile: path.resolve(cfg.dir, 'broker.log') });
+    return console.log(`service: installed and started (${r.label}), herdr ${r.herdr}\nlog: ${r.logFile}`);
+  }
+  if (action === 'uninstall') {
+    const r = await svc.uninstall({ exec });
+    return console.log(r.removed ? 'service: stopped and removed' : 'service: not installed');
+  }
+  const r = await svc.status({ exec });
+  console.log(`service: ${r.state}`);
+  if (r.nodeGone) console.log(`the node it names is gone (${r.node}): run frontdesk service install again`);
+}
+
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
+  if (cmd === 'pair') return pair(args);
+  if (cmd === 'service') return service(args);
+  // The service's log, cut before anything can fail: a broker that dies at start is restarted again and again.
+  if (cmd === 'run') (await import('../src/service.mjs')).cutLog(path.join(profileDir(), 'broker.log'));
   const cfg = loadConfig();
   const spool = createSpool({ dir: cfg.spoolDir });
   if (cmd === 'run') return runBroker(cfg);
-  if (cmd === 'pair') {
-    const { createRelayClient } = await import('../src/relay-client.mjs');
-    const code = await createRelayClient({ url: cfg.relay.url, token: brokerToken(cfg) }).newPairingCode();
-    return console.log(`pair: code ${code}, valid 10 minutes, one use. On the phone open ${await publicUrl(cfg)}/#pair=${code}`);
-  }
-  if (cmd === 'status') return status(cfg);
+  if (cmd === 'status') return await status(cfg);
   if (cmd === 'notify') {
     const [cls, title] = args;
     if (!['urgent', 'normal', 'low'].includes(cls)) fail('notify: the class is urgent, normal or low');

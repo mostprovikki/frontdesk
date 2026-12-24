@@ -1,6 +1,7 @@
 // The broker: the loop that wires the watchers, the item store, the policy, the pushes, the
 // relay and the actions. It listens on nothing; it polls herdr, LaunchBox, the relay and the
-// spool, and makes outbound requests only.
+// spool, and makes outbound requests only. Everything it sends the relay is sealed for the phone,
+// and every answer is opened and checked before anything is done; with no pairing it does neither.
 //
 // tick(kind): herdr (every 5 s), launchbox (every 30 s), relay (the answer poll loop), minute.
 import fs from 'node:fs';
@@ -11,10 +12,16 @@ import { parseDialog, stripAnsi } from './dialog.mjs';
 import { maskSecrets, clip } from './mask.mjs';
 import { classify, decide, digestDue } from './policy.mjs';
 import { inProfile, ensurePrivate } from './config.mjs';
+import { loadPairing } from './pairing.mjs';
+import { seal, open, nextCounter } from '../relay/web/seal.js';
 
 const HOUR = 3600_000;
 const HEARTBEAT_MS = 60_000;
 const ANSWER_MAX_AGE_MS = 10 * 60_000;
+const CLOCK_AHEAD_MS = 2 * 60_000; // a phone clock further ahead than this is refused
+const whole = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+const str = (v) => (typeof v === 'string' ? v : null);
+const num = (v) => (typeof v === 'number' ? v : undefined);
 const NOTE_CLASSES = ['urgent', 'normal', 'low'];
 
 const text = (s) => clip(maskSecrets(String(s ?? '')));
@@ -38,6 +45,10 @@ export function createBroker({
   let jobs = new Map(), jobsKnown = false;
   const pendingRuns = new Map();  // key -> run event, until its job is known
   let since = Number(state.since) || 0;
+  // The last snapshot counter sent, and for each pairing the last answer counter accepted.
+  let snapshotN = whole(state.snapshotN);
+  const answerN = {};
+  for (const [pid, n] of Object.entries(state.answerN && typeof state.answerN === 'object' ? state.answerN : {})) answerN[pid] = whole(n);
   let lastDigestMs = now();
   let lastSent = null, lastSentAt = -Infinity;
   const pushTimes = [];
@@ -59,7 +70,7 @@ export function createBroker({
   function saveState() {
     fs.mkdirSync(cfg.dir, { recursive: true, mode: 0o700 });
     const tmp = `${stateFile}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify({ since, muteUntil: mute.until === Infinity ? 'hold' : mute.until, heldLaunchBox }), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ since, muteUntil: mute.until === Infinity ? 'hold' : mute.until, heldLaunchBox, snapshotN, answerN }), { mode: 0o600 });
     fs.renameSync(tmp, stateFile);
     ensurePrivate(stateFile);
   }
@@ -199,13 +210,15 @@ export function createBroker({
     return true;
   }
   const base = () => String(cfg.publicUrl || '').replace(/\/+$/, '');
+  // With no page address there is nothing a link could open: the relay serves no page.
+  const link = (rest = '/') => (base() ? { url: `${base()}${rest}` } : {});
 
   async function pushItem(item) {
     const cls = item.cls || classify(item, policy);
     return send({
       ...pushText({ id: item.id }),
       ...(cls === 'normal' || cls === 'urgent' ? { level: 'timeSensitive' } : {}),
-      url: `${base()}/#item=${item.id}`,
+      ...link(`/#item=${item.id}`),
     });
   }
 
@@ -229,14 +242,14 @@ export function createBroker({
       const silenced = items.listOpen().filter((i) => pushState.get(i.id) === 'silent');
       for (const i of silenced) if ((i.cls || classify(i, policy)) === 'low') setPush(i.id, 'digest');
       const waited = silenced.filter((i) => pushState.get(i.id) === 'silent');
-      if (waited.length && canPush() && await send({ ...pushText({ id: 'waited' }), url: `${base()}/` })) {
+      if (waited.length && canPush() && await send({ ...pushText({ id: 'waited' }), ...link() })) {
         for (const i of waited) setPush(i.id, 'pushed');
       }
     }
     // Over the hourly limit: one "more items" push in an hour covers what was collapsed.
     const collapsed = items.listOpen().filter((i) => pushState.get(i.id) === 'collapsed');
     if (collapsed.length && now() - moreSentAt >= HOUR && !(mute.until > now()) && canPush()) {
-      if (await send({ ...pushText({ id: 'more' }), url: `${base()}/` })) {
+      if (await send({ ...pushText({ id: 'more' }), ...link() })) {
         moreSentAt = now();
         for (const i of collapsed) setPush(i.id, 'pushed');
       }
@@ -247,7 +260,7 @@ export function createBroker({
     if (!digestDue(now(), lastDigestMs, policy.digestTimes)) return;
     const waiting = items.listOpen().filter((i) => pushState.get(i.id) === 'digest');
     if (!waiting.length || mute.until > now()) { lastDigestMs = now(); return; }
-    if (!canPush() || !(await send({ ...pushText({ id: 'digest' }), url: `${base()}/` }))) return; // tried again next minute
+    if (!canPush() || !(await send({ ...pushText({ id: 'digest' }), ...link() }))) return; // tried again next minute
     lastDigestMs = now();
     for (const i of waiting) setPush(i.id, 'pushed');
   }
@@ -300,15 +313,21 @@ export function createBroker({
   async function publish() {
     const snap = snapshot();
     const { laptopAt: _a, ...content } = snap;
-    const json = JSON.stringify(content);
+    const pairing = await loadPairing(cfg.dir);
+    // A new pairing is a new phone: it gets the snapshot at once.
+    const json = `${pairing ? pairing.pid : ''}|${JSON.stringify(content)}`;
     if (json === lastSent && now() - lastSentAt < HEARTBEAT_MS) return;
     try {
       fs.mkdirSync(cfg.dir, { recursive: true, mode: 0o700 });
       fs.writeFileSync(snapshotFile, JSON.stringify(snap, null, 1), { mode: 0o600 });
       ensurePrivate(snapshotFile);
     } catch (e) { log(`snapshot.json: ${e.message}`); }
+    if (!pairing) { lastSent = json; lastSentAt = now(); return; } // nothing is sent without a pairing
     try {
-      await relay.putSnapshot(snap);
+      const n = nextCounter(snapshotN, now());
+      const sealed = await seal(pairing.toPhone, { dir: 'to-phone', pid: pairing.pid, n }, snap);
+      snapshotN = n; saveState();
+      await relay.putSnapshot(sealed);
       lastSent = json; lastSentAt = now();
     } catch (e) { log(`relay: snapshot not sent (${e.message})`); }
   }
@@ -318,17 +337,28 @@ export function createBroker({
     try { return await relay.poll(since, pollWaitMs); } catch (e) { log(`relay: poll failed (${e.message})`); return null; }
   }
   async function performAnswers(out) {
+    const pairing = (out?.events || []).length ? await loadPairing(cfg.dir) : null;
     for (const ev of out?.events || []) {
-      if (ev?.type !== 'answer') continue;
-      // An answer that waited at the relay too long (lid closed, laptop offline) is not acted on.
-      const r = now() - (Number(ev.at) || 0) > ANSWER_MAX_AGE_MS
-        ? { ok: false, status: 410, error: 'the answer is older than 10 minutes; answer again if it still applies' }
-        : await actions.perform({ id: ev.id ?? undefined, action: ev.action, code: ev.code, text: ev.text, agentId: ev.agentId ?? undefined, agentSeq: ev.agentSeq ?? undefined, minutes: ev.minutes ?? undefined, projectId: ev.projectId ?? undefined, heldAt: ev.heldAt ?? null });
+      if (!pairing) { log('answer refused: pairing'); continue; } // no pairing: nothing is opened or done
+      // Open first: a message that does not open, or does not carry a newer counter, is never read.
+      const o = await open(pairing.toLaptop, { dir: 'to-laptop', pid: pairing.pid, last: answerN[pairing.pid] ?? 0 }, ev?.sealed);
+      if (!o.ok) { log(`answer refused: ${o.reason}`); continue; }
+      const a = o.value && typeof o.value === 'object' && !Array.isArray(o.value) ? o.value : {};
+      answerN[pairing.pid] = o.n; saveState();
+      const action = str(a.action);
+      const sentAt = Number(a.sentAt);
+      // An answer that waited too long (lid closed, laptop offline) is not acted on. Both the relay's
+      // time and the phone's own count; a phone clock far ahead would hide an old answer, so it is refused.
+      let r;
+      if (!Number.isFinite(sentAt)) r = { ok: false, status: 400, error: 'the answer has no time from the phone' };
+      else if (sentAt - now() > CLOCK_AHEAD_MS) r = { ok: false, status: 400, error: 'the answer is dated ahead of this Mac: check the phone\'s clock' };
+      else if (now() - (Number(ev.at) || 0) > ANSWER_MAX_AGE_MS || now() - sentAt > ANSWER_MAX_AGE_MS) r = { ok: false, status: 410, error: 'the answer is older than 10 minutes; answer again if it still applies' };
+      else r = await actions.perform({ id: str(a.id) ?? undefined, action, code: str(a.code), text: str(a.text), agentId: str(a.agentId) ?? undefined, agentSeq: num(a.agentSeq), minutes: num(a.minutes), projectId: str(a.projectId) ?? undefined, heldAt: str(a.heldAt) });
       // A hold that was set or lifted shows in the very next snapshot, not a LaunchBox tick later.
-      if (r.ok && (ev.action === 'project.hold' || ev.action === 'project.unhold')) await refreshLaunchBox();
-      log(`answer ${ev.action}: ${r.status}${r.error ? ` ${r.error}` : ''}`);
-      // How each answer ended goes into the snapshot, so the page can say so.
-      answers.push({ seq: ev.seq, ok: r.ok, status: r.status, error: r.error ?? null, at: now() });
+      if (r.ok && (action === 'project.hold' || action === 'project.unhold')) await refreshLaunchBox();
+      log(`answer ${String(action).slice(0, 40)}: ${r.status}${r.error ? ` ${r.error}` : ''}`);
+      // How each answer ended goes into the snapshot, named by the answer's own counter, so the page can say so.
+      answers.push({ n: o.n, ok: r.ok, status: r.status, error: r.error ?? null, at: now() });
       if (answers.length > 20) answers.shift();
     }
     if (Number.isFinite(out?.seq) && out.seq !== since) { since = out.seq; saveState(); }

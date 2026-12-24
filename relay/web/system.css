@@ -1,19 +1,12 @@
-/* Prose Sans -- the product sans, served from its CDN. Machine output
-   stays on IBM Plex Mono: the prose font has no mono face, and mono-for-machine-output
-   is a semantic rule, not a styling preference. */
-@font-face { font-family: "Prose Sans"; font-weight: 400; font-display: swap;
-  src: url("https://fonts.example.org/prose-Regular.woff2") format("woff2"); }
-@font-face { font-family: "Prose Sans"; font-weight: 500; font-display: swap;
-  src: url("https://fonts.example.org/prose-Medium.woff2") format("woff2"); }
-@font-face { font-family: "Prose Sans"; font-weight: 600; font-display: swap;
-  src: url("https://fonts.example.org/prose-Semibold.woff2") format("woff2"); }
+/* This copy differs from the design system on purpose (owner, 2026-12-24): it declares no web
+   font and links to none. The phone page's taps run commands on the Mac, so the page asks no
+   other host for anything and uses the phone's own fonts. Machine output stays monospace. */
 
 /* ==========================================================================
    system.css -- domain-neutral UI system extracted from the VorteX mockups.
    Drop into any page. See DESIGN-SYSTEM.md for the rules behind it.
 
-   Fonts required:
-   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+   Fonts required: none. The stacks below are the system's own.
    ========================================================================== */
 
 :root {
@@ -66,8 +59,8 @@
   --shadow-3: -14px 0 34px rgba(46, 53, 64, .12);                                /* drawer */
 
   /* --- Type --------------------------------------------------------- */
-  --sans: "Prose Sans", "IBM Plex Sans", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: ui-sans-serif, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* Named so the dark theme can override them -- values unchanged from the
      literals they replaced (2026-09-26). */
   --info-fill:       var(--info);      /* primary-button fill (white text) */

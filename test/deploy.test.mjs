@@ -1,0 +1,387 @@
+// Deploy folder checks. No network, no SSH: files are read, scripts get a syntax check,
+// run with no arguments, and page.sh and the config step run against temp folders.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, chmodSync, cpSync } from 'node:fs';
+import { execFileSync, spawnSync, spawn } from 'node:child_process';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(join(root, p), 'utf8');
+const sh = (args, opts = {}) => spawnSync('bash', args, { cwd: root, encoding: 'utf8', ...opts });
+const scripts = ['deploy/deploy.sh', 'deploy/page.sh', 'deploy/check.sh'];
+
+// The services of compose.yaml as { name: [lines] }. The file is plain YAML: two-space levels.
+function services() {
+  const out = {}; let inSvc = false, cur = null;
+  for (const line of read('deploy/compose.yaml').split('\n')) {
+    if (/^services:\s*$/.test(line)) { inSvc = true; continue; }
+    if (/^\S/.test(line)) inSvc = false;
+    if (!inSvc) continue;
+    const m = line.match(/^  ([a-z]+):\s*$/);
+    if (m) { cur = m[1]; out[cur] = []; continue; }
+    if (cur) out[cur].push(line);
+  }
+  return out;
+}
+
+test('the shipped file list holds nothing that git ignores', () => {
+  const shipped = execFileSync('git', ['ls-files', 'relay', 'deploy'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  assert.ok(shipped.length > 0);
+  assert.ok(!shipped.includes('relay/config.json'));
+  assert.ok(!shipped.some((f) => f.startsWith('relay/data')));
+  const ignored = spawnSync('git', ['check-ignore', '--stdin'], { cwd: root, input: shipped.join('\n'), encoding: 'utf8' });
+  assert.equal(ignored.stdout.trim(), '', 'a tracked file is ignored: ' + ignored.stdout);
+  // deploy.sh must ship through git, never copy the folder.
+  assert.match(read('deploy/deploy.sh'), /git archive HEAD relay deploy/);
+  assert.doesNotMatch(read('deploy/deploy.sh'), /\b(scp|rsync)\b/);
+});
+
+test('only caddy publishes ports, and only 80 and 443', () => {
+  const s = services();
+  assert.deepEqual(Object.keys(s).sort(), ['bark', 'caddy', 'relay']);
+  for (const n of ['relay', 'bark']) {
+    assert.ok(!s[n].some((l) => /^\s+(ports|expose):/.test(l)), n + ' publishes a port');
+  }
+  const i = s.caddy.findIndex((l) => /^\s+ports:/.test(l));
+  assert.ok(i >= 0);
+  const ports = [];
+  for (const l of s.caddy.slice(i + 1)) { const m = l.match(/^\s+-\s*"?(\d+):(\d+)(\/\w+)?"?\s*$/); if (!m) break; ports.push(m[1] + ':' + m[2]); }
+  for (const p of ports) assert.match(p, /^(80:80|443:443)$/);
+  assert.ok(ports.includes('80:80') && ports.includes('443:443'));
+});
+
+test('the relay service runs as a non-root user with its data in a volume', () => {
+  const r = services().relay.join('\n');
+  const u = r.match(/^\s+user:\s*"?(\d+)(?::(\d+))?"?\s*$/m);
+  assert.ok(u, 'relay has a numeric user');
+  assert.notEqual(u[1], '0');
+  assert.match(r, /FRONTDESK_RELAY_CONFIG=\/data\/config\.json/);
+  assert.match(r, /FRONTDESK_RELAY_PORT=/);
+  assert.match(r, /-\s*relay-data:\/data\s*$/m);
+  assert.match(r, /:ro\s*$/m, 'the shipped folder is mounted read-only');
+  assert.match(r, /command:\s*\["node",\s*"relay\/relay\.mjs"\]/);
+  const top = read('deploy/compose.yaml');
+  assert.match(top, /^volumes:\s*\n\s+relay-data:\s*\n\s+name:\s*frontdesk-relay-data/m);
+});
+
+test('every image is pinned', () => {
+  const env = read('deploy/versions.env');
+  for (const k of ['CADDY_IMAGE', 'NODE_IMAGE', 'BARK_IMAGE']) {
+    const m = env.match(new RegExp('^' + k + '=(\\S+)', 'm'));
+    assert.ok(m, k + ' is named in versions.env');
+    assert.match(m[1], /:v?[0-9][\w.-]*$/, k + ' has an explicit version tag');
+    assert.doesNotMatch(m[1], /:latest$/);
+  }
+  const compose = read('deploy/compose.yaml');
+  const images = [...compose.matchAll(/^\s+image:\s*(\S+)/gm)].map((m) => m[1]);
+  assert.equal(images.length, 3);
+  for (const i of images) assert.match(i, /^\$\{(CADDY|NODE|BARK)_IMAGE\}$/, 'an image named outside versions.env: ' + i);
+});
+
+test('bark-server gets a URL prefix from the environment and no published port', () => {
+  const b = services().bark.join('\n');
+  assert.match(b, /BARK_SERVER_URL_PREFIX=.*\$\{BARK_PREFIX/);
+  assert.doesNotMatch(b, /^\s+(ports|expose):/m);
+  assert.match(b, /:\/data\s*$/m);
+  const c = read('deploy/Caddyfile');
+  assert.match(c, /\{\$BARK_PREFIX\}/);
+  assert.match(c, /respond[^\n]*404/);
+  assert.match(c, /reverse_proxy\s+bark:8080/);
+  assert.match(c, /reverse_proxy\s+relay:/);
+  assert.match(c, /X-Forwarded-For/);
+  assert.doesNotMatch(c, /log_body|request_body/i);
+});
+
+test('every service has a cap on its log size', () => {
+  const s = services();
+  for (const n of Object.keys(s)) {
+    const t = s[n].join('\n');
+    assert.match(t, /logging:/, n + ' has logging');
+    assert.match(t, /max-size:\s*"?\d+m"?/, n + ' caps the size');
+    assert.match(t, /max-file:\s*"?\d+"?/, n + ' caps the count');
+  }
+});
+
+function pageFixture() {
+  const web = mkdtempSync(join(tmpdir(), 'fd-web-'));
+  writeFileSync(join(web, 'index.html'),
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; connect-src \'self\' __RELAY_ORIGIN__; img-src __RELAY_ORIGIN__">\n<script src="app.js"></script>\n');
+  for (const f of ['app.js', 'seal.js', 'system.css']) writeFileSync(join(web, f), '// ' + f + '\n');
+  return web;
+}
+const runPage = (args, web) => sh(['deploy/page.sh', ...args], { env: { ...process.env, FRONTDESK_WEB_DIR: web } });
+
+test("page.sh writes the page's files and a settings.json that names the relay", () => {
+  const web = pageFixture(), out = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'page');
+  const r = runPage(['https://relay.example.com', out], web);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(out).sort(), ['app.js', 'index.html', 'seal.js', 'settings.json', 'system.css']);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'settings.json'), 'utf8')), { relay: 'https://relay.example.com' });
+  // a missing file stops it, and the placeholder must be found
+  const gone = pageFixture(); execFileSync('rm', [join(gone, 'seal.js')]);
+  const out2 = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'p');
+  const r2 = runPage(['https://relay.example.com', out2], gone);
+  assert.notEqual(r2.status, 0); assert.match(r2.stderr, /seal\.js/);
+  assert.ok(!existsSync(out2), 'nothing written after a refusal');
+  const bare = pageFixture(); writeFileSync(join(bare, 'index.html'), '<html></html>');
+  const r3 = runPage(['https://relay.example.com', out2], bare);
+  assert.notEqual(r3.status, 0); assert.match(r3.stderr, /__RELAY_ORIGIN__/);
+});
+
+test("page.sh puts the relay's address into the page's Content-Security-Policy", () => {
+  const web = pageFixture(), out = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'page');
+  const r = runPage(['https://relay.example.com/', out], web);
+  assert.equal(r.status, 0, r.stderr);
+  const html = readFileSync(join(out, 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /__RELAY_ORIGIN__/);
+  assert.equal(html.split('https://relay.example.com').length - 1, 2, 'every occurrence replaced');
+  assert.doesNotMatch(html, /relay\.example\.com\//, 'a trailing slash is dropped');
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'settings.json'), 'utf8')), { relay: 'https://relay.example.com' });
+});
+
+// Runs the config step of deploy.sh (sourced, so main does not run) on a temp file.
+function mergeConfig(file, origin) {
+  return sh(['-c', 'source deploy/deploy.sh; merge_config "$1" "$2"', 'x', file, origin]);
+}
+
+test('the relay\'s config and tokens live in the data volume, so a second deploy keeps them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fd-cfg-')), file = join(dir, 'config.json');
+  writeFileSync(file, JSON.stringify({ brokerToken: 'b-token-1', phoneToken: 'p-token-1', allowOrigin: 'https://old.example.org' }));
+  const r = mergeConfig(file, 'https://page.example.com');
+  assert.equal(r.status, 0, r.stderr);
+  const c = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(c.brokerToken, 'b-token-1');
+  assert.equal(c.phoneToken, 'p-token-1');
+  assert.equal(mergeConfig(file, 'https://page.example.com').status, 0);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).brokerToken, 'b-token-1');
+  // the wiring: the relay reads /data/config.json and the volume is the one deploy.sh fills
+  assert.match(read('deploy/compose.yaml'), /FRONTDESK_RELAY_CONFIG=\/data\/config\.json/);
+  assert.match(read('deploy/deploy.sh'), /frontdesk-relay-data:\/data/);
+});
+
+test('deploy.sh writes the page origin, the listen address and trustProxy into the relay\'s config', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fd-cfg-')), file = join(dir, 'config.json');
+  assert.equal(mergeConfig(file, 'https://page.example.com').status, 0);   // no file yet
+  const c = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(c.allowOrigin, 'https://page.example.com');
+  assert.equal(c.listen, '0.0.0.0');
+  assert.equal(c.trustProxy, true);
+  assert.deepEqual(Object.keys(c).sort(), ['allowOrigin', 'listen', 'trustProxy']);
+  const bad = mergeConfig(file, 'page.example.com/with path');
+  assert.notEqual(bad.status, 0, 'an origin must be scheme and host only');
+});
+
+test('each script passes a syntax check and stops with usage when an argument is missing', () => {
+  for (const s of scripts) {
+    assert.equal(sh(['-n', s]).status, 0, s + ' fails bash -n');
+    const r = sh([s]);
+    assert.equal(r.status, 2, s + ' exits 2 with no arguments');
+    assert.match(r.stderr + r.stdout, /usage/i);
+    const one = sh([s, 'only-one']);
+    assert.equal(one.status, 2, s + ' exits 2 with one argument');
+  }
+  assert.match(read('deploy/deploy.sh'), /^set -euo pipefail/m);
+});
+
+// One site of the Caddyfile: the lines between its opening line and the closing brace at column 0.
+function site(name) {
+  const lines = read('deploy/Caddyfile').split('\n');
+  const from = lines.findIndex((l) => l.startsWith(name + ' {'));
+  assert.ok(from >= 0, 'no site ' + name);
+  return lines.slice(from + 1, lines.indexOf('}', from)).join('\n');
+}
+
+test('the push site has no access log, and the relay site keeps its own', () => {
+  // An encrypted push carries the Bark device key in its path, so that path must not be logged.
+  assert.doesNotMatch(site('{$PUSH_NAME}'), /^\s*log\b/m);
+  assert.match(site('{$RELAY_NAME}'), /^\s*log\b/m);
+});
+
+// A stand-in for ssh: it records its arguments and its input, and answers from a file.
+const TOKEN = 'b'.repeat(32);
+function tokenFixture(answer, exit = 0) {
+  const dir = mkdtempSync(join(tmpdir(), 'fd-token-'));
+  const bin = join(dir, 'bin'); mkdirSync(bin);
+  writeFileSync(join(bin, 'ssh'), '#!/usr/bin/env bash\nprintf \'%s\\n\' "$@" > "$FAKE_SSH/argv"\ncat > "$FAKE_SSH/stdin"\ncat "$FAKE_SSH/answer"\nexit "$(cat "$FAKE_SSH/exit")"\n');
+  chmodSync(join(bin, 'ssh'), 0o755);
+  writeFileSync(join(dir, 'answer'), answer);
+  writeFileSync(join(dir, 'exit'), String(exit));
+  const home = join(dir, 'home'), cfg = join(home, 'personal', 'config.json');
+  const run = (...args) => sh(['deploy/token.sh', ...args], { env: { ...process.env, PATH: bin + ':' + process.env.PATH, FAKE_SSH: dir, FRONTDESK_HOME: home } });
+  return { dir, home, cfg, run };
+}
+
+test("token.sh writes the relay's address and token into the profile config and prints no token", () => {
+  const f = tokenFixture('relay.example.org\n' + TOKEN + '\n');
+  mkdirSync(dirname(f.cfg), { recursive: true });
+  const before = { folders: ['~/notes'], publicUrl: 'https://page.example.org', relay: { url: 'http://127.0.0.1:43000', brokerToken: '', note: 'kept' }, bark: { deviceKey: 'device-key-1' } };
+  writeFileSync(f.cfg, JSON.stringify(before), { mode: 0o644 });
+  const r = f.run('vps.example.org');
+  assert.equal(r.status, 0, r.stderr);
+  const c = JSON.parse(readFileSync(f.cfg, 'utf8'));
+  assert.deepEqual(c, { ...before, relay: { url: 'https://relay.example.org', brokerToken: TOKEN, note: 'kept' } });
+  assert.equal(statSync(f.cfg).mode & 0o777, 0o600);
+  assert.ok(!(r.stdout + r.stderr).includes(TOKEN), 'the token is not printed');
+  assert.match(r.stdout, /relay\.example\.org/);
+  // What went to the server: the host, and a script that reads the config in the data volume, read-only.
+  assert.equal(readFileSync(join(f.dir, 'argv'), 'utf8').split('\n')[0], 'vps.example.org');
+  const remote = readFileSync(join(f.dir, 'stdin'), 'utf8');
+  assert.match(remote, /frontdesk-relay-data:\/data:ro/);
+  assert.match(remote, /\/data\/config\.json/);
+  assert.match(remote, /RELAY_NAME/);
+  // With no profile config yet, one is made, readable by the owner only.
+  const fresh = tokenFixture('relay.example.org\n' + TOKEN + '\n');
+  assert.equal(fresh.run('vps.example.org').status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(fresh.cfg, 'utf8')), { relay: { url: 'https://relay.example.org', brokerToken: TOKEN } });
+  assert.equal(statSync(fresh.cfg).mode & 0o777, 0o600);
+});
+
+test("token.sh leaves the config as it was when the server's answer is not a name and a token", () => {
+  const answers = [
+    ['', 0], ['relay.example.org\n', 0], [TOKEN + '\n', 0], ['relay.example.org\nshort\n', 0],
+    ['relay.example.org/x y\n' + TOKEN + '\n', 0], ['relay.example.org\n' + TOKEN + '\nextra\n', 0],
+    ['relay.example.org\n' + TOKEN + '\n', 255],
+  ];
+  for (const [answer, exit] of answers) {
+    const f = tokenFixture(answer, exit);
+    mkdirSync(dirname(f.cfg), { recursive: true });
+    const before = JSON.stringify({ relay: { url: 'http://127.0.0.1:43000', brokerToken: 'old-token-old-token-old' } });
+    writeFileSync(f.cfg, before, { mode: 0o600 });
+    const r = f.run('vps.example.org');
+    assert.notEqual(r.status, 0, JSON.stringify(answer) + ' exit ' + exit);
+    assert.equal(readFileSync(f.cfg, 'utf8'), before, 'the config is unchanged after ' + JSON.stringify(answer) + ' exit ' + exit);
+    assert.ok(!(r.stdout + r.stderr).includes(TOKEN), 'the token is not printed');
+    assert.deepEqual(readdirSync(dirname(f.cfg)), ['config.json'], 'no half-written file is left');
+  }
+});
+
+test('token.sh passes a syntax check and stops with usage unless it gets one host', () => {
+  assert.equal(sh(['-n', 'deploy/token.sh']).status, 0);
+  for (const args of [[], ['a', 'b'], ['']]) {
+    const f = tokenFixture('relay.example.org\n' + TOKEN + '\n');
+    const r = f.run(...args);
+    assert.equal(r.status, 2, JSON.stringify(args));
+    assert.match(r.stderr, /usage/i);
+    assert.ok(!existsSync(join(f.dir, 'argv')), 'ssh was not called');
+  }
+});
+
+test('the config a first deploy writes is one the relay starts on', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fd-first-')), file = join(dir, 'config.json');
+  assert.equal(mergeConfig(file, 'https://page.example.com').status, 0);
+  const { loadConfig } = await import('../relay/relay.mjs');
+  const cfg = loadConfig(file);
+  assert.ok(cfg.phoneToken && cfg.brokerToken && cfg.phoneToken !== cfg.brokerToken, 'the relay made its two tokens');
+  assert.deepEqual([cfg.allowOrigin, cfg.listen, cfg.trustProxy], ['https://page.example.com', '0.0.0.0', true]);
+  // A second deploy keeps them, and so does the next start.
+  assert.equal(mergeConfig(file, 'https://page.example.com').status, 0);
+  assert.deepEqual([loadConfig(file).phoneToken, loadConfig(file).brokerToken], [cfg.phoneToken, cfg.brokerToken]);
+});
+
+test('a second deploy makes the running services use the new files', () => {
+  // The relay's files and the Caddyfile are bind mounts: compose sees no change in them, so
+  // without a forced recreate the old code runs on.
+  const lines = read('deploy/deploy.sh').split('\n');
+  const up = lines.find((l) => /docker compose .*\bup -d\b/.test(l));
+  assert.ok(up, 'deploy.sh starts the services');
+  assert.match(up, /--force-recreate/);
+  // Every compose command on the server names the env file: the images come from it.
+  for (const l of lines.filter((x) => /compose\.yaml/.test(x) && /docker compose/.test(x))) assert.match(l, /--env-file \.env/, l.trim().slice(0, 100));
+});
+
+// page.sh inside a small git repo of its own, with the page's files committed.
+function pageRepo() {
+  const dir = mkdtempSync(join(tmpdir(), 'fd-pagerepo-'));
+  mkdirSync(join(dir, 'deploy')); mkdirSync(join(dir, 'relay', 'web'), { recursive: true });
+  writeFileSync(join(dir, 'deploy', 'page.sh'), read('deploy/page.sh'), { mode: 0o755 });
+  writeFileSync(join(dir, 'relay', 'web', 'index.html'), '<meta http-equiv="Content-Security-Policy" content="connect-src \'self\' __RELAY_ORIGIN__">\n');
+  for (const f of ['app.js', 'seal.js', 'system.css']) writeFileSync(join(dir, 'relay', 'web', f), '// ' + f + '\n');
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+  git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'the page');
+  const env = { ...process.env }; delete env.FRONTDESK_WEB_DIR;
+  const run = (out) => spawnSync('bash', ['deploy/page.sh', 'https://relay.example.com', out], { cwd: dir, encoding: 'utf8', env });
+  return { dir, run };
+}
+
+test('page.sh refuses to build the page from files that differ from the commit', () => {
+  const { dir, run } = pageRepo();
+  const outs = mkdtempSync(join(tmpdir(), 'fd-out-'));
+  const clean = run(join(outs, 'clean'));
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stdout, /host name used by nothing else/, 'it says the page needs an origin of its own');
+  // A changed file: a break left by a killed run, or an edit not yet committed.
+  writeFileSync(join(dir, 'relay', 'web', 'app.js'), '// changed\n');
+  const changed = run(join(outs, 'changed'));
+  assert.notEqual(changed.status, 0);
+  assert.match(changed.stderr, /app\.js/);
+  assert.ok(!existsSync(join(outs, 'changed')), 'nothing is written after a refusal');
+  // A file git does not know.
+  execFileSync('git', ['checkout', '--', 'relay/web/app.js'], { cwd: dir });
+  writeFileSync(join(dir, 'relay', 'web', 'extra.js'), '// new\n');
+  const extra = run(join(outs, 'extra'));
+  assert.notEqual(extra.status, 0);
+  assert.match(extra.stderr, /extra\.js/);
+});
+
+// Stand-ins for ssh, docker and curl. ssh runs the remote script here; docker and curl answer
+// from the values given.
+function checkFixture({ healthz = '200', root = '404', origin = '403', control = 0, search = 1, found = '', folder = true, inFolder = '' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'fd-check-'));
+  const bin = join(dir, 'bin'); mkdirSync(bin);
+  const exe = (name, body) => { writeFileSync(join(bin, name), '#!/usr/bin/env bash\n' + body); chmodSync(join(bin, name), 0o755); };
+  exe('ssh', 'shift\neval "$*"\n');
+  exe('docker', 'for a in "$@"; do [ "$a" = "-q" ] && exit "$FAKE_CONTROL"; done\n[ -n "$FAKE_FOUND" ] && printf \'%s\\n\' "$FAKE_FOUND"\nexit "$FAKE_SEARCH"\n');
+  exe('curl', 'code="$FAKE_ROOT"\nfor a in "$@"; do case "$a" in Origin:*) code="$FAKE_ORIGIN"; break ;; */healthz) code="$FAKE_HEALTHZ" ;; esac; done\nprintf \'%s\' "$code"\n');
+  const home = join(dir, 'home'); mkdirSync(home);
+  if (folder) { mkdirSync(join(home, 'frontdesk')); writeFileSync(join(home, 'frontdesk', 'file.txt'), 'nothing here ' + inFolder + '\n'); }
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, HOME: home, FAKE_HEALTHZ: healthz, FAKE_ROOT: root, FAKE_ORIGIN: origin, FAKE_CONTROL: String(control), FAKE_SEARCH: String(search), FAKE_FOUND: found };
+  return sh(['deploy/check.sh', 'vps.example.org', 'relay.example.org', 'marker-plum-7731'], { env });
+}
+
+test('check.sh passes only when every check could run and found nothing', () => {
+  const good = checkFixture();
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+  assert.equal(good.stdout.split('\n').filter((l) => l.startsWith('ok ')).length, 4, good.stdout);
+  const cases = [
+    ['the search could not run', { search: 125 }, /could not run/],
+    ['the volume holds no sealed snapshot to search', { control: 1 }, /no sealed snapshot/],
+    ['the volume could not be read at all', { control: 125 }, /no sealed snapshot|could not run/],
+    ['the marker is in the volume', { search: 0, found: '/data/relay.json' }, /marker was found/],
+    ['the marker is in the deploy folder', { inFolder: 'marker-plum-7731' }, /marker was found/],
+    ['the deploy folder is missing', { folder: false }, /frontdesk is missing/],
+    ['another origin is answered', { origin: '200' }, /another origin/],
+    ['the relay does not answer', { healthz: '000' }, /healthz/],
+  ];
+  for (const [what, opts, said] of cases) {
+    const r = checkFixture(opts);
+    assert.equal(r.status, 1, what + ': ' + r.stdout);
+    assert.match(r.stdout, /^FAIL /m, what);
+    assert.match(r.stdout, said, what + ': ' + r.stdout);
+    assert.doesNotMatch(r.stdout, /all checks passed/, what);
+  }
+});
+
+test('the shipped files start the relay', async () => {
+  // What deploy.sh ships: the tracked files of relay/ and deploy/, and nothing above them. Node must
+  // know relay/web/seal.js is a module from a package.json inside what is shipped.
+  const shipped = execFileSync('git', ['ls-files', 'relay', 'deploy'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+  assert.ok(shipped.includes('relay/package.json'), 'relay/package.json is shipped');
+  assert.equal(JSON.parse(read('relay/package.json')).type, 'module');
+  const dir = mkdtempSync(join(tmpdir(), 'fd-shipped-'));
+  for (const f of shipped) { mkdirSync(dirname(join(dir, f)), { recursive: true }); cpSync(join(root, f), join(dir, f)); }
+  const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => resolve(p)); }); });
+  const data = join(dir, 'data'); mkdirSync(data);
+  const child = spawn(process.execPath, ['relay/relay.mjs'], { cwd: dir, env: { PATH: process.env.PATH, FRONTDESK_RELAY_CONFIG: join(data, 'config.json'), FRONTDESK_RELAY_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '', err = '';
+  child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
+  try {
+    for (let i = 0; i < 100 && !/listening/.test(out) && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.match(out, /listening/, err);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`)).status, 200);
+    assert.doesNotMatch(err, /MODULE_TYPELESS_PACKAGE_JSON|Reparsing as ES module/, 'Node did not have to guess the module type');
+  } finally { child.kill('SIGTERM'); }
+});

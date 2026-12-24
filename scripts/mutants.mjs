@@ -3,7 +3,10 @@
 // least one test red; a break that survives means a guard has no test. Each source file is put
 // back byte for byte after its run, and checked.
 //
-//   node scripts/mutants.mjs
+//   node scripts/mutants.mjs          the guards under npm test
+//   node scripts/mutants.mjs --page   the page's guards, under the page checks (WebKit, minutes each)
+//
+// A page break counts as caught only when the check it names fails.
 //
 // Exits 1 if a break survives, cannot be applied, or a file is not restored.
 import { spawnSync } from 'node:child_process';
@@ -15,6 +18,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const MUTANTS = [
+  { name: 'relay: a reveal is accepted before the phone key is there', file: 'relay/relay.mjs',
+    find: "if (!pairing || !pairing.phonePub) return send(res, 409, { error: 'the phone key is not there yet' });",
+    to: "if (!pairing) return send(res, 409, { error: 'the phone key is not there yet' });" },
   { name: 'actions: the dialog hash is not compared', file: 'src/actions.mjs',
     find: 'if (!read || read.hash !== item.hash)', to: 'if (!read)' },
   { name: 'actions: the session status is not checked', file: 'src/actions.mjs',
@@ -52,12 +58,98 @@ const MUTANTS = [
     find: "if (action === 'project.hold' && heldAt !== null)", to: 'if (false)' },
   { name: 'launchbox: a lift sends atMac', file: 'src/launchbox.mjs',
     find: "req('DELETE', `/api/v2/projects/${seg(projectId)}/hold`)", to: "req('DELETE', `/api/v2/projects/${seg(projectId)}/hold`, { atMac: true })" },
+  { name: 'seal: the direction is left out of the bound data', file: 'relay/web/seal.js',
+    find: 'const bound = (dir, pid, n) => enc.encode(JSON.stringify([VERSION, dir, pid, n]));', to: 'const bound = (dir, pid, n) => enc.encode(JSON.stringify([VERSION, pid, n]));' },
+  { name: 'seal: the counter is not checked', file: 'relay/web/seal.js',
+    find: "if (allowEqual ? n < last : n <= last) return { ok: false, reason: 'counter' };", to: "if (false) return { ok: false, reason: 'counter' };" },
+  { name: 'seal: every message is treated as a snapshot', file: 'relay/web/seal.js',
+    find: "if (allowEqual ? n < last : n <= last) return { ok: false, reason: 'counter' };", to: "if (n < last) return { ok: false, reason: 'counter' };" },
+  { name: 'seal: the pairing name is not compared', file: 'relay/web/seal.js',
+    find: "if (envelope.pid !== pid) return { ok: false, reason: 'pairing' };", to: "if (false) return { ok: false, reason: 'pairing' };" },
+  { name: 'seal: the commitment leaves out the 32 bytes', file: 'relay/web/seal.js',
+    find: 'return toB64(await sha256(concat(fromB64(publicText), fromB64(nonceText))));', to: 'return toB64(await sha256(concat(fromB64(publicText))));' },
+  { name: 'seal: a missing last counter is accepted', file: 'relay/web/seal.js',
+    find: "if (!Number.isSafeInteger(last) || last < 0) throw new TypeError('last must be a whole number');", to: '' },
+  { name: 'broker: an answer that did not open is performed anyway', file: 'src/broker.mjs',
+    find: "if (!o.ok) { log(`answer refused: ${o.reason}`); continue; }\n      const a = o.value && typeof o.value === 'object' && !Array.isArray(o.value) ? o.value : {};",
+    to: 'const a = o.ok ? o.value : ev;' },
+  { name: "broker: the phone's own time is ignored", file: 'src/broker.mjs',
+    find: ' || now() - sentAt > ANSWER_MAX_AGE_MS', to: '' },
+  { name: 'relay: a snapshot is stored without the envelope check', file: 'relay/relay.mjs',
+    find: "if (!isEnvelope(body.sealed)) return send(res, 400, { error: 'the snapshot must be a sealed envelope' });", to: '' },
+  { name: 'broker: the last answer counter is not kept', file: 'src/broker.mjs',
+    find: 'answerN[pairing.pid] = o.n; saveState();', to: 'saveState();' },
+  { name: "pair: the laptop's key is revealed before the phone's key is held", file: 'src/pair.mjs',
+    find: '  // 2. Wait for the phone\'s key.\n', to: '  await relay.reveal(laptopPublic, nonce).catch(() => {});\n' },
+  { name: 'pair: the pairing is saved without asking', file: 'src/pair.mjs',
+    find: "if (answer !== 'y' && answer !== 'Y') {", to: 'if (false) {' },
+  { name: 'pair: a reset keeps pairing.json', file: 'src/pair.mjs',
+    find: '  deletePairing(dir);\n  fs.writeFileSync(owedFile(dir)', to: '  fs.writeFileSync(owedFile(dir)' },
+  { name: 'cli: a reset waits for the config to be right', file: 'bin/frontdesk.mjs',
+    find: '  if (reset) cutOff(profileDir());\n', to: '' },
+  { name: 'relay: every origin is answered as allowed', file: 'relay/relay.mjs',
+    find: "if (!allowOrigin || origin !== allowOrigin) return send(res, 403, { error: 'this origin is not allowed' });", to: 'allowOrigin = origin;' },
+  { name: 'relay: a request is never counted', file: 'relay/relay.mjs',
+    find: 'w.count += 1;', to: '' },
+  { name: 'relay: the queue cap is never checked', file: 'relay/relay.mjs',
+    find: 'if (events.length >= queueMax)', to: 'if (false)' },
+  { name: 'relay: a config without tokens gets none', file: 'relay/relay.mjs',
+    find: '  if (missing.length) {', to: '  if (false) {' },
+  { name: 'broker: a phone clock far ahead is accepted', file: 'src/broker.mjs',
+    find: 'else if (sentAt - now() > CLOCK_AHEAD_MS)', to: 'else if (false)' },
+  { name: 'relay: an answer is queued without the envelope check', file: 'relay/relay.mjs',
+    find: "if (!isEnvelope(body.sealed)) return send(res, 400, { error: 'the answer must be a sealed envelope' });", to: '' },
+  { name: 'relay: a cancel nobody joined makes a new phone token', file: 'relay/relay.mjs',
+    find: 'if (joined) newPhoneToken();', to: 'newPhoneToken();' },
+  { name: 'broker: a push with no page address carries a link', file: 'src/broker.mjs',
+    find: "(base() ? { url: `${base()}${rest}` } : {})", to: "({ url: `${base()}${rest}` })" },
 ];
+
+// The page's guards. Their gate is the page checks, and "check" names the one that must fail.
+const PAGE_MUTANTS = [
+  { name: 'page: the key is sent with the pairing code', file: 'relay/web/app.js',
+    check: 'the phone sends its key only after it has the commitment',
+    find: "res = await api('POST', '/api/pair', { code }, { bearer: '' });",
+    to: "res = await api('POST', '/api/pair', { code, pub: await exportPublic((await makeKeyPair()).publicKey) }, { bearer: '' });" },
+  { name: 'page: the commitment is not checked', file: 'relay/web/app.js',
+    check: 'a reveal that does not match the commitment stops the pairing and says so',
+    find: 'if (await commitment(shown.pub, shown.nonce) !== first.commit) {', to: 'if (false) {' },
+  { name: 'page: an older snapshot is accepted', file: 'relay/web/app.js',
+    check: 'an older snapshot is refused with its own text, not as laptop offline',
+    find: 'last: seen, allowEqual: true', to: 'last: 0, allowEqual: true' },
+  { name: 'page: the Home Screen page offers no pairing', file: 'relay/web/app.js',
+    check: 'the Home Screen page with no keys pairs by a typed code',
+    find: 'mayPair = linked || homeScreen || !!session;', to: 'mayPair = linked || !!session;' },
+  { name: 'page: any page offers pairing', file: 'relay/web/app.js',
+    check: 'a page with no keys and no pairing link offers no pairing and says to open Frontdesk from the Home Screen',
+    find: 'mayPair = linked || homeScreen || !!session;', to: 'mayPair = true;' },
+  { name: 'page: the snapshot shows before They match', file: 'relay/web/app.js',
+    check: 'the letters stay until They match is tapped and the first sealed snapshot opens',
+    find: 'if (!session.rec.matched) { toLetters(); return; }', to: '' },
+  { name: 'page: They differ keeps the keys', file: 'relay/web/app.js',
+    check: 'They differ unpairs the phone and shows nothing of the laptop',
+    find: 'const drop = async (message) => { await forget(); ', to: 'const drop = async (message) => { ' },
+  { name: 'page: offline is never said', file: 'relay/web/app.js',
+    check: 'offline comes from the sealed laptop time',
+    find: 'if (!(Date.now() - data.laptopAt <= OFFLINE_MS)) {', to: 'if (false) {' },
+  { name: 'page: answers are not sent one at a time', file: 'relay/web/app.js',
+    check: 'two quick taps arrive in order',
+    find: 'const post = (body, note) => (queue = queue.then(() => sendAnswer(body, note)));', to: 'const post = (body, note) => sendAnswer(body, note);' },
+];
+
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && args[0] !== '--page')) {
+  console.error('usage: node scripts/mutants.mjs [--page]');
+  process.exit(2);
+}
+const page = args[0] === '--page';
+const list = page ? PAGE_MUTANTS : MUTANTS;
+const [command, commandArgs] = page ? ['node', ['scripts/ui-check.mjs']] : ['npm', ['test']];
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 let bad = 0;
 
-for (const m of MUTANTS) {
+for (const m of list) {
   const file = path.join(ROOT, m.file);
   const original = fs.readFileSync(file);
   const text = original.toString('utf8');
@@ -70,8 +162,8 @@ for (const m of MUTANTS) {
   let red = false;
   try {
     fs.writeFileSync(file, text.replace(m.find, m.to));
-    const out = spawnSync('npm', ['test'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
-    red = out.status !== 0;
+    const out = spawnSync(command, commandArgs, { cwd: ROOT, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+    red = out.status !== 0 && (!m.check || out.stdout.includes(`FAIL ${m.check}`));
   } finally {
     fs.writeFileSync(file, original);
   }
@@ -83,5 +175,5 @@ for (const m of MUTANTS) {
   if (!red) bad++;
 }
 
-console.log(bad ? `${bad} break(s) not caught` : `all ${MUTANTS.length} breaks caught, sources restored`);
+console.log(bad ? `${bad} break(s) not caught` : `all ${list.length} breaks caught, sources restored`);
 process.exit(bad ? 1 : 0);

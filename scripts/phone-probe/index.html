@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Frontdesk phone probe</title>
+<!-- One self-contained page, no data of the owner's in it. It checks on the real phone what the
+     sealing design assumes: the browser's crypto over https, a key that stays in IndexedDB, whether
+     a Home Screen page shares the browser's storage, and where a tapped link opens. -->
+<style>
+  body { font: 16px/1.45 -apple-system, system-ui, sans-serif; margin: 0; padding: 20px 16px 48px; background: Canvas; color: CanvasText; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  p, li { margin: 0 0 6px; }
+  ol { padding-left: 22px; margin: 0; }
+  .row { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, transparent); }
+  .row b { flex: 0 0 44px; }
+  .yes { color: #1a7f37; } .no { color: #b3261e; } .na { color: GrayText; }
+  .small { font-size: 13px; color: GrayText; word-break: break-word; }
+  button { font: inherit; min-height: 44px; padding: 0 16px; margin: 12px 8px 0 0; }
+  @media (prefers-color-scheme: dark) { .yes { color: #56d364; } .no { color: #ff7b72; } }
+</style>
+</head>
+<body>
+<h1>Frontdesk phone probe</h1>
+<p class="small">Nothing here is sent anywhere. Each line is checked on this phone, in this page.</p>
+
+<div id="rows"></div>
+<p class="small" id="where"></p>
+<button id="copy">Copy the results</button>
+<button id="wipe">Forget everything stored here</button>
+
+<h2>What to do</h2>
+<ol>
+  <li>Open this page in Safari. Read the lines. Close the tab, open the page again: line 4 should now say yes.</li>
+  <li>Share, then Add to Home Screen. Open it from the Home Screen icon. Read lines 5 to 7 there.</li>
+  <li>Tap a link to this page that ends in <code>#item=test</code> (from a note, a message, or a test push). Read line 8, and note whether it opened in Safari or in the Home Screen page.</li>
+  <li>Tap "Copy the results" in each place and paste them into the session.</li>
+</ol>
+
+<script>
+(async () => {
+  const rows = document.getElementById('rows');
+  const out = [];
+  const line = (n, text, state, detail = '') => {
+    const word = state === true ? 'yes' : state === false ? 'no' : 'n/a';
+    const cls = state === true ? 'yes' : state === false ? 'no' : 'na';
+    const el = document.createElement('div');
+    el.className = 'row';
+    const b = document.createElement('b'); b.className = cls; b.textContent = word;
+    const s = document.createElement('span'); s.textContent = `${n}. ${text}`;
+    if (detail) { const d = document.createElement('div'); d.className = 'small'; d.textContent = detail; s.append(d); }
+    el.append(b, s); rows.append(el);
+    out.push(`${n}. ${word}: ${text}${detail ? ` (${detail})` : ''}`);
+  };
+  const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  const here = standalone ? 'home' : 'browser';
+
+  const db = () => new Promise((res, rej) => {
+    const open = indexedDB.open('frontdesk-probe', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onerror = () => rej(open.error);
+    open.onsuccess = () => res(open.result);
+  });
+  const get = async (k) => { const d = await db(); return new Promise((res, rej) => { const r = d.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); };
+  const put = async (k, v) => { const d = await db(); return new Promise((res, rej) => { const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); };
+
+  // 1. The browser's crypto is there (needs https).
+  const hasCrypto = window.isSecureContext === true && !!(window.crypto && window.crypto.subtle);
+  line(1, 'The browser offers its crypto here', hasCrypto, hasCrypto ? '' : `secure context: ${window.isSecureContext}`);
+
+  let pair = null, madeNow = false, exportRefused = null, kept = null, sealed = null, error = '';
+  try {
+    if (hasCrypto) {
+      const stored = await get('pair');
+      if (stored && stored.pair) { pair = stored.pair; kept = stored.at; }
+      else {
+        pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+        madeNow = true;
+        await put('pair', { pair, at: new Date().toISOString(), where: here });
+      }
+      try { await crypto.subtle.exportKey('pkcs8', pair.privateKey); exportRefused = false; } catch { exportRefused = true; }
+      // 6. A second pair stands in for the laptop: derive, seal, open.
+      const laptop = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+      const key = async (priv, pub) => {
+        const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, priv, 256);
+        const base = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+        return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: new TextEncoder().encode('probe') }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      };
+      const k1 = await key(laptop.privateKey, pair.publicKey), k2 = await key(pair.privateKey, laptop.publicKey);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode('to-phone|1') }, k1, new TextEncoder().encode('hello'));
+      sealed = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode('to-phone|1') }, k2, ct)) === 'hello';
+    }
+  } catch (e) { error = String(e && e.message || e); }
+
+  line(2, 'A key pair was made or found', !!pair, error);
+  line(3, 'Its private half cannot be copied out', exportRefused === null ? null : exportRefused);
+  line(4, 'A key from an earlier visit was still here', hasCrypto ? !madeNow : null, kept ? `made ${kept}` : 'this visit made it: close the page, open it again');
+
+  // 5 to 7. Where this page runs, and what each place has seen.
+  line(5, 'This page was opened from the Home Screen', standalone);
+  let seen = {};
+  try {
+    seen = (await get('seen')) || {};
+    const before = { ...seen };
+    seen[here] = new Date().toISOString();
+    await put('seen', seen);
+    line(6, 'A visit from the browser left its mark in this storage', !!before.browser, before.browser ? `last ${before.browser}` : '');
+    line(7, 'A visit from the Home Screen left its mark in this storage', !!before.home, before.home ? `last ${before.home}` : '');
+  } catch (e) { line(6, 'Storage could be read', false, String(e && e.message || e)); }
+
+  // 8. Opened by a link that carries an item.
+  const item = (location.hash.match(/item=([^&]+)/) || [])[1] || '';
+  line(8, 'This page was opened by a link ending in #item=…', !!item, item ? `item ${decodeURIComponent(item)}, in the ${here === 'home' ? 'Home Screen page' : 'browser'}` : '');
+  line(9, 'Seal and open worked between two keys', sealed);
+
+  document.getElementById('where').textContent = `${here === 'home' ? 'Home Screen page' : 'Browser'} · ${location.origin} · ${navigator.userAgent}`;
+  out.push(`where: ${here} · ${location.origin} · ${navigator.userAgent}`);
+  document.getElementById('copy').addEventListener('click', async () => {
+    const text = out.join('\n');
+    try { await navigator.clipboard.writeText(text); document.getElementById('copy').textContent = 'Copied'; }
+    catch { const t = document.createElement('textarea'); t.value = text; t.rows = 12; t.style.width = '100%'; document.body.append(t); t.select(); }
+  });
+  document.getElementById('wipe').addEventListener('click', () => { indexedDB.deleteDatabase('frontdesk-probe'); document.getElementById('wipe').textContent = 'Forgotten: reload'; });
+})();
+</script>
+</body>
+</html>

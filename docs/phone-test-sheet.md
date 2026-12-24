@@ -1,58 +1,101 @@
 # Phone test sheet
 
-One sitting with the iPhone, on the same Wi-Fi as the Mac. This mode is not sealed (design 6.4).
-Use dummy text only. A push says only "Test" and an id, with or without Bark encryption.
+One sitting with the iPhone on mobile data (Wi-Fi off), against the VPS. Every message between the
+Mac and the phone is sealed: the relay holds only envelopes it cannot open. A push says only "Test"
+and an id.
 
-## Before the sitting
+Use dummy text only until check 3 (the marker) has passed.
 
-1. Put the profile config in `~/.frontdesk/personal/config.json`. Run `node bin/frontdesk.mjs status` once to create it.
-   - `folders`: `["~/mydevelopment/frontdesk/.phone-test"]`. Use only this throwaway folder (git-ignored). Then no real session's text reaches the unsealed relay. Create it with `mkdir .phone-test`.
-   - `bark.deviceKey`: the key from the Bark app
-   - leave `publicUrl` empty: the broker uses the Mac's first Wi-Fi address
-2. In the Bark app, allow Time Sensitive notifications.
-3. Keep the Mac idle during each check. If the Mac had input in the last 60 s, a push waits 120 s.
+## You need
 
-## Start
+- The VPS: its SSH host, with Docker installed and ports 80 and 443 free.
+- Two host names that point at it: one for the relay, one for pushes.
+- The static host for the page, under your own account. Its address is the **page origin**
+  (`https://page.example.org`, scheme and host only). **Use a host name that serves nothing
+  else.** Any other page on the same host name could use this phone's keys, and so type into
+  your sessions.
+- The Bark app on the phone, with Time Sensitive notifications allowed.
+
+## 1. Deploy (on the Mac, from the main checkout)
 
 ```bash
-node relay/relay.mjs --lan        # prints the Wi-Fi address and a pairing code (port 43000; a busy port is an error)
-node bin/frontdesk.mjs run        # in a second terminal: the broker
-node bin/frontdesk.mjs pair       # a new code, with the link to open on the phone
+deploy/deploy.sh <ssh host> <relay name> <push name> <page origin>   # ends with "the relay answers over https"
+deploy/token.sh <ssh host>                                            # the broker's relay token and address into the profile config
+deploy/page.sh https://<relay name> <out folder>                      # the page's five files
 ```
 
-## Pair
+1. Upload the five files of `<out folder>` to the static host.
+2. `deploy.sh` prints a command that shows the push address prefix. Run it. The push address is
+   `https://<push name>/<prefix>`.
+3. In the Bark app: add that address as a server, copy its device key, and set Push Encryption to
+   AES-128-CBC with a key and an iv of 16 characters each.
+4. Put these into `~/.frontdesk/personal/config.json` (`node bin/frontdesk.mjs status` creates it):
+   - `publicUrl`: the page origin. Without it `frontdesk pair` stops, and a push's link opens nothing.
+   - `folders`: `["~/mydevelopment/frontdesk/.phone-test"]`. Create the folder with `mkdir .phone-test`
+     (git-ignored). Widen it only after check 3.
+   - `bark.server`: the push address. `bark.deviceKey`: the key from the app. `bark.encrypt.key`
+     and `bark.encrypt.iv`: the same two values as in the app.
+   - `relay.url` and `relay.brokerToken` are already there: `token.sh` wrote them.
+5. Keep the Mac idle during each check. If the Mac had input in the last 60 s, a push waits 120 s.
 
-1. On the phone, open the link `pair` printed (`http://<Mac address>:43000/#pair=<code>`).
-2. Tap Pair.
-3. Share, then Add to Home Screen, then open the page from the Home Screen.
+## 2. Start and pair
+
+```bash
+node bin/frontdesk.mjs run        # the broker, in a terminal for now
+node bin/frontdesk.mjs pair       # in a second terminal: prints "Code" and six digits, then waits
+```
+
+1. **Add first, then pair.** On the phone, with Wi-Fi off: open the page origin in Safari. It
+   says "Open Frontdesk from the Home Screen" and offers no pairing: that is right. Tap Share,
+   then Add to Home Screen. Close Safari. Open Frontdesk from the Home Screen.
+2. The Home Screen page shows a field for the code. Type the six digits and tap Pair.
+   - If it shows the "Open Frontdesk from the Home Screen" sentence there too, the phone did not
+     open it as a Home Screen page. Write that down, and open the link that `pair` printed on
+     its third line instead.
+3. The Mac and the phone each show six letters. Compare them.
+4. Same letters: tap "They match" on the phone, then type `y` at the Mac. The phone says "Waiting
+   for the first report from the Mac", then shows what needs you.
+5. Never pair from a link in a push, and never type `y` when the letters differ.
 
 The test session for every row is a Claude Code session in herdr, opened in
-`~/mydevelopment/frontdesk/.phone-test` and started with `--permission-mode default`. Type only dummy text into it. Give it this prompt: "Use the Write tool to
-create phone-test.txt containing the line: test."
+`~/mydevelopment/frontdesk/.phone-test` and started with `--permission-mode default`. Type only
+dummy text into it. Give it this prompt: "Use the Write tool to create phone-test.txt containing
+the line: test."
 
-## Checks
+## 3. Checks
 
 | # | Check | Do this | Pass when | Result |
 |---|---|---|---|---|
-| 1 | Push when locked | Lock the phone. Send the test session the write prompt. | A push shows within 30 s. It says only "Test" and an id. | |
-| 2 | Push under a Focus | Turn on a Focus that does not allow Bark. Repeat check 1 with phone-test-2.txt. | The push still shows, marked Time Sensitive. | |
-| 3 | Tap opens the item | Tap the push from check 1 or 2. | The page opens, and the card with the dialog is outlined. | |
-| 4 | Allow on a real session | On the dialog card, tap Allow. | The session creates the file. The card moves to Answered as "Allowed from the phone". | |
-| 5 | Deny on a real session | Make a new dialog, then tap Deny. | The file is not created. The session reports the refusal. | |
-| 6 | A typed reply | Under Nudge, pick the idle test session, type "Say hello", and tap Send the reply. | The session gets the text as a prompt and answers. | |
-| 7 | A handed-back bead | Only with a LaunchBox project whose folder is inside `.phone-test` and whose beads hold dummy text. Cause a handed-back bead there, for example one whose gates fail. Without such a project, mark the row skipped; it moves to the sealed sitting. | One push arrives. The card offers Retry now and Skip. Skip holds the bead, and it leaves LaunchBox's inbox. | |
-| 8 | Mute | Tap Mute 1 hour, then make a new dialog. | No push arrives, but the card shows on the page. Resume pushes brings pushes back. | |
-| 9 | The digest | Set `digestTimes` in `~/.frontdesk/personal/policy.json` to a time 3 minutes ahead and restart the broker. Then run `node bin/frontdesk.mjs notify low "Digest test"`. | No push when the note is made. One push at the digest time. | |
-| 10 | Answered at the desk | Make a dialog, wait for its push, then answer it on the Mac. | Within 5 s the card moves to Answered as "Answered at the desk". | |
-| 11 | Hold a project, one-way | On the Projects row of a low-risk project, tap Hold, then tap "Hold: only the Mac can lift it". | The row says "Held since" and has no button. LaunchBox's Project page shows the hold. Lift it at the Mac with Touch ID. | |
-| 12 | Hold and lift from the phone | At the Mac, switch "Phone may lift a hold" on for that project (Touch ID). On the phone tap Hold once, then Lift hold. Switch it off again at the Mac. | After Hold the row says "Held since". After Lift hold it says Active again and the Mac shows no hold. No Touch ID sheet appears at the Mac for either tap. | |
-| 13 | Retry now | Needs the project of check 7. Cause a fresh hand-back there, with a bead that check 7 did not skip. Tap Retry now on its card. | The card moves to Answered as "Retried from the phone". LaunchBox shows the bead running. | |
-| 14 | Retry now, refused, then past the cap | Let the bead of check 13 hand back again. Hold the project as in check 11, then tap Retry now on the new card. Lift the hold at the Mac. Let the bead hand back a third time: LaunchBox now stops retrying it and a push arrives. Tap Retry now on that card. | While held: the card stays and says "Not done: not now: project is on hold since" and a time in the phone's own time. After the third hand-back: Retry now starts the bead anyway, and the card moves to Answered. | |
+| 1 | The letters | Step 2 above. | Both sides show the same six letters, and the page opens only after "They match" and `y`. | |
+| 2 | "They differ" | Run `node bin/frontdesk.mjs pair --reset`. On the phone type the new digits. When the letters show, tap "They differ" and answer `N` at the Mac. Then pair again as in step 2. | After "They differ" the phone says "Unpaired, and nothing was kept", shows nothing of the Mac, and offers the code field again. `node bin/frontdesk.mjs status` says "not paired with a phone". The second pairing works. | |
+| 3 | The marker | Send the test session the write prompt, with a word of your own in the file name, such as `marker-plum-7731.txt`. Wait for its card. Then run `deploy/check.sh <ssh host> <relay name> marker-plum-7731`. | Three lines, each starting with `ok`. | |
+| 4 | Push when locked | Lock the phone. Send the test session the write prompt. | A push shows within 30 s, from your own push server. It says only "Test" and an id. | |
+| 5 | Push under a Focus | Turn on a Focus that does not allow Bark. Repeat check 4 with phone-test-2.txt. | The push still shows, marked Time Sensitive. | |
+| 6 | Tap opens the item | Tap the push from check 4 or 5. Write down what opened: Frontdesk from the Home Screen, or Safari. | The Home Screen page opens with the dialog's card outlined. Or Safari opens a page that offers no pairing and says to open Frontdesk from the Home Screen. It never asks for a second pairing. | |
+| 7 | Allow on a real session | On the dialog card, tap Allow. | The session creates the file. The card moves to Answered as "Allowed from the phone". | |
+| 8 | Deny on a real session | Make a new dialog, then tap Deny. | The file is not created. The session reports the refusal. | |
+| 9 | A typed reply | Under Nudge, pick the idle test session, type "Say hello", and tap Send the reply. | The session gets the text as a prompt and answers. | |
+| 10 | A handed-back bead | Only with a LaunchBox project whose folder is inside `.phone-test` and whose beads hold dummy text. Cause a handed-back bead there, for example one whose gates fail. Without such a project, mark the row skipped. | One push arrives. The card offers Retry now and Skip. Skip holds the bead, and it leaves LaunchBox's inbox. | |
+| 11 | Mute | Tap Mute 1 hour, then make a new dialog. | No push arrives, but the card shows on the page. Resume pushes brings pushes back. | |
+| 12 | The digest | Set `digestTimes` in `~/.frontdesk/personal/policy.json` to a time 3 minutes ahead and restart the broker. Then run `node bin/frontdesk.mjs notify low "Digest test"`. | No push when the note is made. One push at the digest time. | |
+| 13 | Answered at the desk | Make a dialog, wait for its push, then answer it on the Mac. | Within 5 s the card moves to Answered as "Answered at the desk". | |
+| 14 | Hold a project, one-way | On the Projects row of a low-risk project, tap Hold, then tap "Hold: only the Mac can lift it". | The row says "Held since" and has no button. LaunchBox's Project page shows the hold. Lift it at the Mac with Touch ID. | |
+| 15 | Hold and lift from the phone | At the Mac, switch "Phone may lift a hold" on for that project (Touch ID). On the phone tap Hold once, then Lift hold. Switch it off again at the Mac. | After Hold the row says "Held since". After Lift hold it says Active again and the Mac shows no hold. No Touch ID sheet appears at the Mac for either tap. | |
+| 16 | Retry now | Needs the project of check 10. Cause a fresh hand-back there, with a bead that check 10 did not skip. Tap Retry now on its card. | The card moves to Answered as "Retried from the phone". LaunchBox shows the bead running. | |
+| 17 | Retry now, refused, then past the cap | Let the bead of check 16 hand back again. Hold the project as in check 14, then tap Retry now on the new card. Lift the hold at the Mac. Let the bead hand back a third time: LaunchBox now stops retrying it and a push arrives. Tap Retry now on that card. | While held: the card stays and says "Not done: not now: project is on hold since" and a time in the phone's own time. After the third hand-back: Retry now starts the bead anyway, and the card moves to Answered. | |
+| 18 | The broker as a service | Stop the terminal broker with Ctrl-C first: only one broker can run. Then `node bin/frontdesk.mjs service install`, and `node bin/frontdesk.mjs service status`. | Install says "installed and started". Status says "running". The page still gets fresh snapshots. | |
+| 19 | The service comes back | Find the broker with `pgrep -f "frontdesk.mjs run"` and kill it. Wait 15 s. Then log out of the Mac and in again. | After the kill, and after the login, `service status` says "running" and a new dialog still reaches the phone. | |
+| 20 | A lost phone | Run `node bin/frontdesk.mjs pair --reset` and answer nothing on the phone yet. Look at the page on the phone, and tap a button on an old card if one shows. | The phone says "This phone is no longer paired" and shows nothing of the Mac. Nothing is performed on the Mac. Then pair again as in step 2. | |
 
-## After
+## 4. After
 
-- Stop the broker and the relay with Ctrl-C.
-- Replace the relay tokens: they crossed the Wi-Fi unencrypted. Run `rm relay/config.json && rm -r relay/data` (the relay makes new tokens when it next starts). Then pair the phone again.
 - Put `digestTimes` back to `["13:00", "19:00"]`.
-- Close the test session and delete `.phone-test`. Only widen `folders` again after the tokens are replaced.
-- Write each result in the table, with the time and anything odd.
+- Close the test session and delete `.phone-test`. Then put your real folders into `folders`.
+- Say that the sitting is done. bark-server's own log is then turned off (decided 2026-12-24:
+  that log holds each push's address, and so the Bark device key), and `deploy/deploy.sh` is run
+  once more.
+- The broker now runs as a service. `node bin/frontdesk.mjs service uninstall` removes it.
+- After a Node upgrade the service names a node that is gone and cannot start. `node
+  bin/frontdesk.mjs service status` says so; run `service install` again.
+- Write each result in the table, with the time and anything odd. For check 6, write what a push
+  tap opened: the page's design waits for that answer.

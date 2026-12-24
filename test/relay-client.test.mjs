@@ -3,9 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRelay } from '../relay/relay.mjs';
 import { createRelayClient } from '../src/relay-client.mjs';
+import { seal } from '../relay/web/seal.js';
 
 const PHONE = 'phone-token-for-tests';
 const BROKER = 'broker-token-for-tests';
+// The relay opens nothing, so any key makes an envelope it accepts.
+const KEY = await globalThis.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+const env = (n, value = { n }) => seal(KEY, { dir: 'to-laptop', pid: 'pid_test', n }, value);
 
 async function start(t) {
   const relay = createRelay({ phoneToken: PHONE, brokerToken: BROKER });
@@ -19,22 +23,25 @@ async function start(t) {
   return { url, phone };
 }
 
-test('putSnapshot reaches the page', async (t) => {
+test('putSnapshot gives the relay the envelope, and the page reads it', async (t) => {
   const r = await start(t);
   const client = createRelayClient({ url: r.url, token: BROKER });
-  await client.putSnapshot({ items: [{ id: 'x' }], herdr: 'ok' });
+  const sealed = await env(3);
+  await client.putSnapshot(sealed);
   const state = await r.phone('GET', '/api/state');
-  assert.deepEqual(state.items, [{ id: 'x' }]);
-  assert.equal(state.offline, false);
+  assert.deepEqual(state.sealed, sealed);
+  assert.equal(typeof state.laptopSeenAt, 'number');
+  await assert.rejects(client.putSnapshot({ items: [] }), (e) => e.status === 400, 'plain JSON is refused');
 });
 
 test('poll gives the queued answers and the counter', async (t) => {
   const r = await start(t);
   const client = createRelayClient({ url: r.url, token: BROKER });
-  await r.phone('POST', '/api/answer', { action: 'policy.mute', minutes: 60 });
+  const sealed = await env(5);
+  await r.phone('POST', '/api/answer', { sealed });
   const out = await client.poll(0, 0);
   assert.equal(out.events.length, 1);
-  assert.equal(out.events[0].minutes, 60);
+  assert.deepEqual(out.events[0].sealed, sealed);
   assert.equal(out.seq, out.events[0].seq);
   const waited = Date.now();
   const empty = await client.poll(out.seq, 200);
@@ -42,16 +49,19 @@ test('poll gives the queued answers and the counter', async (t) => {
   assert.ok(Date.now() - waited >= 150);
 });
 
-test('newPairingCode gives six digits', async (t) => {
+test('startPairing sends the commitment and gives six digits', async (t) => {
   const r = await start(t);
   const client = createRelayClient({ url: r.url, token: BROKER });
-  assert.match(await client.newPairingCode(), /^\d{6}$/);
+  const code = await client.startPairing('commitment_1');
+  assert.match(code, /^\d{6}$/);
+  const got = await fetch(r.url + '/api/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
+  assert.equal((await got.json()).commit, 'commitment_1');
 });
 
 test('a wrong token is an error with status 401', async (t) => {
   const r = await start(t);
   const client = createRelayClient({ url: r.url, token: 'wrong' });
-  await assert.rejects(client.putSnapshot({}), (e) => e.status === 401);
+  await assert.rejects(client.putSnapshot(await env(1)), (e) => e.status === 401);
 });
 
 test('a relay that cannot be reached is an error with status 0', async () => {

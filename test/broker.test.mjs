@@ -19,6 +19,10 @@ import { createRelayClient } from '../src/relay-client.mjs';
 import { createSpool } from '../src/spool.mjs';
 import { createBroker } from '../src/broker.mjs';
 import { createRelay } from '../relay/relay.mjs';
+import { spawnSync } from 'node:child_process';
+import { savePairing, deletePairing } from '../src/pairing.mjs';
+import { pairCommand } from '../src/pair.mjs';
+import { makeKeyPair, exportPublic, exportPrivate, deriveKeys, seal, open, nextCounter } from '../relay/web/seal.js';
 import { fakeHerdr, agentRow } from './fakes/herdr-fake.mjs';
 import { startLaunchBoxFake, inboxBody, projectRow, projectsBody } from './fakes/launchbox-fake.mjs';
 
@@ -29,7 +33,17 @@ const PHONE = 'phone-token-for-tests';
 const BROKER = 'broker-token-for-tests';
 const T0 = new Date(2026, 11, 17, 10, 0).getTime();
 
-async function setup(t, { idleSec = 600, policy = {} } = {}) {
+// A paired test phone: it holds the phone's side of the keys and a clock it shares with the test.
+async function makePairing(dir, now) {
+  const laptop = await makeKeyPair({ extractable: true });
+  const ph = await makeKeyPair();
+  const laptopPublic = await exportPublic(laptop.publicKey), phonePublic = await exportPublic(ph.publicKey);
+  const keys = await deriveKeys(ph.privateKey, laptopPublic, laptopPublic, phonePublic);
+  savePairing(dir, { pid: keys.pid, laptopPrivate: await exportPrivate(laptop.privateKey), laptopPublic, phonePublic, pairedAt: now() });
+  return keys;
+}
+
+async function setup(t, { idleSec = 600, policy = {}, paired = true, relayWrap = (r) => r, publicUrl = 'https://fd.example.org' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fd-broker-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const proj = path.join(root, 'proj');
@@ -38,7 +52,7 @@ async function setup(t, { idleSec = 600, policy = {} } = {}) {
   fs.writeFileSync(path.join(root, 'lbtoken'), 'tok');
   const dir = path.join(root, 'profile');
   const cfg = {
-    profile: 'personal', dir, folders: [proj], projectsDir: path.join(root, 'projects'), publicUrl: 'https://fd.example.org',
+    profile: 'personal', dir, folders: [proj], projectsDir: path.join(root, 'projects'), publicUrl,
     bark: { server: 'https://bark.example.org', deviceKey: 'k', encrypt: { key: '', iv: '' } },
     itemsFile: path.join(dir, 'items.json'), auditFile: path.join(dir, 'audit.log'), spoolDir: path.join(dir, 'spool'),
   };
@@ -76,28 +90,56 @@ async function setup(t, { idleSec = 600, policy = {} } = {}) {
   const mute = { until: 0 };
   const actions = createActions({ herdr, lb, items, cfg, mute, audit, now });
 
-  const realRelay = createRelay({ phoneToken: PHONE, brokerToken: BROKER, now });
+  const relayData = path.join(root, 'relay-data', 'relay.json');
+  const realRelay = createRelay({ phoneToken: PHONE, brokerToken: BROKER, now, dataFile: relayData });
   await new Promise((r) => realRelay.server.listen(0, '127.0.0.1', r));
   t.after(() => realRelay.close());
   const relayUrl = `http://127.0.0.1:${realRelay.server.address().port}`;
   const client = createRelayClient({ url: relayUrl, token: BROKER });
   const net = { down: false, puts: [], pushDown: false, pushTries: 0 };
-  const relay = {
-    putSnapshot: async (s) => { if (net.down) throw Object.assign(new Error('down'), { status: 0 }); net.puts.push(s); return client.putSnapshot(s); },
+  // net.puts holds what each snapshot says once opened with the phone's keys (null: it did not open).
+  const relay = relayWrap({
+    putSnapshot: async (s) => { if (net.down) throw Object.assign(new Error('down'), { status: 0 }); net.puts.push(await ctx.phone.peek(s)); return client.putSnapshot(s); },
     poll: async (since, wait) => { if (net.down) throw Object.assign(new Error('down'), { status: 0 }); return client.poll(since, wait); },
-    newPairingCode: () => client.newPairingCode(),
-  };
-  const phone = async (method, p, body) => (await fetch(relayUrl + p, {
-    method, headers: { authorization: `Bearer ${PHONE}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+    startPairing: (commit) => client.startPairing(commit),
+  });
+  // call: the raw response, with the phone token unless another is given.
+  const call = (method, p, body, token = PHONE) => fetch(relayUrl + p, {
+    method, headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  })).json();
+  });
+  const raw = async (method, p, body) => (await call(method, p, body)).json();
+  // phone(method, path, body) calls the relay; phone.seal(answer) seals one for the laptop;
+  // phone.open(state) opens a state the way the page does (a snapshot may repeat its counter).
+  const makePhone = (keys) => {
+    let lastAnswer = 0, lastSeen = 0;
+    const openWith = async (state, last) => {
+      if (!state.sealed) return { value: null, n: last };
+      const r = await open(keys.toPhone, { dir: 'to-phone', pid: keys.pid, last, allowEqual: true }, state.sealed);
+      if (!r.ok) throw new Error(`the phone could not open the state: ${r.reason}`);
+      return r;
+    };
+    return Object.assign((...a) => raw(...a), {
+      pid: keys.pid,
+      seal: (answer, o = {}) => {
+        const n = o.n ?? nextCounter(lastAnswer, now());
+        lastAnswer = Math.max(lastAnswer, n);
+        return seal(o.key ?? keys.toLaptop, { dir: o.dir ?? 'to-laptop', pid: o.pid ?? keys.pid, n }, { ...answer, sentAt: o.sentAt ?? now() });
+      },
+      open: async (state) => { const r = await openWith(state, lastSeen); lastSeen = r.n ?? lastSeen; return r.value; },
+      peek: async (envelope) => { try { return (await openWith({ sealed: envelope }, 0)).value; } catch { return null; } },
+      keys,
+    });
+  };
 
   const pushes = [];
   const idle = { sec: idleSec };
   const spool = createSpool({ dir: cfg.spoolDir });
+  const logs = [];
+  const log = (m) => logs.push(String(m));
   const broker = createBroker({
     cfg, herdrWatcher, lbWatcher, lb, items, actions, policy: pol, mute, relay,
-    push: async (p) => { net.pushTries++; if (net.pushDown) throw new Error('Bark answered 500'); pushes.push(p); }, idle: async () => { if (idle.delayMs) await new Promise((r) => setTimeout(r, idle.delayMs)); return idle.sec; }, spool, now, pollWaitMs: 0,
+    push: async (p) => { net.pushTries++; if (net.pushDown) throw new Error('Bark answered 500'); pushes.push(p); }, idle: async () => { if (idle.delayMs) await new Promise((r) => setTimeout(r, idle.delayMs)); return idle.sec; }, spool, now, pollWaitMs: 0, log,
   });
   // A broker restart: new watchers and a new broker on the same files, relay, herdr and LaunchBox.
   const restart = () => {
@@ -107,7 +149,7 @@ async function setup(t, { idleSec = 600, policy = {} } = {}) {
     const ac = createActions({ herdr, lb, items: it, cfg, mute, audit, now });
     const b = createBroker({
       cfg, herdrWatcher: w, lbWatcher: lw, lb, items: it, actions: ac, policy: pol, mute, relay,
-      push: async (p) => { net.pushTries++; if (net.pushDown) throw new Error('Bark answered 500'); pushes.push(p); }, idle: async () => idle.sec, spool, now, pollWaitMs: 0,
+      push: async (p) => { net.pushTries++; if (net.pushDown) throw new Error('Bark answered 500'); pushes.push(p); }, idle: async () => idle.sec, spool, now, pollWaitMs: 0, log,
     });
     ctx.broker = b; ctx.items = it;
   };
@@ -115,12 +157,20 @@ async function setup(t, { idleSec = 600, policy = {} } = {}) {
   const keys = () => fake.log().filter((a) => a[1] === 'send-keys');
   const prompts = () => fake.log().filter((a) => a[1] === 'prompt');
   const at = async (ms, kind = 'herdr') => { clock += ms; await ctx.broker.tick(kind); };
-  const answer = (body) => phone('POST', '/api/answer', body);
+  // An answer sealed by the phone and posted with the phone token; the result has its counter n.
+  const answer = async (body, o) => {
+    const sealed = await ctx.phone.seal(body, o);
+    return { ...(await raw('POST', '/api/answer', { sealed })), n: sealed.n };
+  };
+  const page = async () => ctx.phone.open(await ctx.phone('GET', '/api/state'));
+  // A new pairing replaces the old one: new keys, a new phone, and the answer counter starts again.
+  const repair = async () => { ctx.phone = makePhone(await makePairing(dir, now)); return ctx.phone; };
   const ctx = {
-    broker, items, restart, mute, pushes, idle, net, fake, lbFake, proj, secret, cfg, spool, keys, prompts, at, answer, phone, setAgents,
+    broker, items, restart, mute, pushes, idle, net, fake, lbFake, proj, secret, cfg, spool, keys, prompts, at, answer, phone: null, page, repair, setAgents, realRelay, relayUrl, relayData, dir, call, logs, root,
     setRows: (r) => { handedBack = r; }, setRuns: (r) => { runs = r; }, setWaiting: (w) => { waiting = w; }, now,
     blocked: (id = 'w1:p1', seq = 7, text = DIALOG) => setAgents([agentRow({ id, status: 'blocked', cwd: proj, seq })], { [id]: text }),
   };
+  if (paired) await repair();
   return ctx;
 }
 
@@ -143,7 +193,7 @@ test('1. a blocked session gives one push after the grace, and a dialog item wit
   await s.at(5000);
   await s.at(60_000, 'minute');
   assert.equal(s.pushes.length, 1, 'one push, not one per tick');
-  const page = await s.phone('GET', '/api/state');
+  const page = await s.page();
   assert.equal(page.items[0].id, item.id, 'the page sees the item');
 });
 
@@ -173,7 +223,7 @@ test('2. a dialog that changed after the push is refused and shows as changed', 
   assert.deepEqual(s.keys(), []);
   const recent = s.broker.snapshot().recent.find((r) => r.id === item.id);
   assert.equal(recent.state, 'changed');
-  const page = await s.phone('GET', '/api/state');
+  const page = await s.page();
   assert.equal(page.recent.find((r) => r.id === item.id).state, 'changed', 'the page says so');
 });
 
@@ -383,10 +433,10 @@ test('the relay down: items stay, the push goes, the snapshot is sent on return,
   await s.broker.tick('relay').catch(() => {});
   await s.at(5000); await s.at(60_000, 'minute'); await s.at(120_000, 'minute');
   assert.equal(openItems(s).length, 1);
-  assert.equal((await s.phone('GET', '/api/state')).items, undefined, 'nothing reached the relay yet');
+  assert.equal(await s.page(), null, 'nothing reached the relay yet');
   s.net.down = false;
   await s.at(5000);
-  const page = await s.phone('GET', '/api/state');
+  const page = await s.page();
   assert.equal(page.items.length, 1, 'sent on return');
   assert.equal(s.pushes.length, 1, 'no push twice');
 });
@@ -415,7 +465,7 @@ test('herdr down shows in the snapshot and sends no key', async (t) => {
   s.fake.update((st) => { st.down = true; });
   await s.at(5000);
   assert.equal(s.broker.snapshot().herdr, 'down');
-  assert.equal((await s.phone('GET', '/api/state')).herdr, 'down');
+  assert.equal((await s.page()).herdr, 'down');
   await s.answer({ id: item.id, action: 'dialog.allow', code: item.code });
   await s.broker.tick('relay');
   assert.deepEqual(s.keys(), []);
@@ -516,12 +566,12 @@ test('the snapshot says how each answer ended, so the page can show a refusal', 
   const s = await setup(t);
   s.setAgents([agentRow({ id: 'w1:p1', status: 'working', cwd: s.proj, seq: 3 })]);
   await s.at(0);
-  const { seq } = await s.answer({ action: 'session.reply', agentId: 'w1:p1', agentSeq: 3, text: 'go on' });
+  const { n } = await s.answer({ action: 'session.reply', agentId: 'w1:p1', agentSeq: 3, text: 'go on' });
   await s.broker.tick('relay');
-  const a = s.broker.snapshot().answers.find((x) => x.seq === seq);
+  const a = s.broker.snapshot().answers.find((x) => x.n === n);
   assert.deepEqual({ ok: a.ok, status: a.status, error: a.error }, { ok: false, status: 409, error: 'the session is working' });
-  const page = await s.phone('GET', '/api/state');
-  assert.equal(page.answers.find((x) => x.seq === seq).status, 409);
+  const page = await s.page();
+  assert.equal(page.answers.find((x) => x.n === n).status, 409);
 });
 
 const beadRow = (projectId, beadId, title) => ({ kind: 'handed-back', projectId, projectName: projectId, beadId, title, runId: `r-${beadId}`, status: 'fail', reason: 'gates failed' });
@@ -584,7 +634,7 @@ test('a push that fails is shown, retried with backoff, and sent once when Bark 
   const snap = s.broker.snapshot();
   assert.equal(snap.pushFailingSince, s.now());
   assert.match(snap.pushError, /Bark answered 500/);
-  assert.equal((await s.phone('GET', '/api/state')).pushFailingSince, s.now(), 'the page is told');
+  assert.equal((await s.page()).pushFailingSince, s.now(), 'the page is told');
   await s.at(5000); await s.at(5000);
   assert.equal(s.net.pushTries, 1, 'no retry inside the 30 s backoff');
   await s.at(25_000);
@@ -654,14 +704,14 @@ test('an answer older than 10 minutes is refused and the page is told', async (t
   s.setAgents([agentRow({ id: 'w1:p1', status: 'idle', cwd: s.proj, seq: 1 })]);
   await s.at(0);
   s.net.down = true;
-  const { seq } = await s.answer({ action: 'policy.mute', minutes: 60 });
+  const { n } = await s.answer({ action: 'policy.mute', minutes: 60 });
   await s.answer({ action: 'session.reply', agentId: 'w1:p1', agentSeq: 1, text: 'from long ago' });
   await s.at(11 * 60_000, 'minute');
   s.net.down = false;
   await s.broker.tick('relay');
   assert.equal(s.mute.until, 0, 'the old mute did not start now');
   assert.deepEqual(s.prompts(), [], 'the old reply was not sent');
-  const a = s.broker.snapshot().answers.find((x) => x.seq === seq);
+  const a = s.broker.snapshot().answers.find((x) => x.n === n);
   assert.equal(a.status, 410);
   assert.match(a.error, /older than 10 minutes/);
 });
@@ -702,7 +752,7 @@ test('resume lifts only a LaunchBox pause that frontdesk set, and the snapshot s
   s.lbFake.set('GET /api/pause', { body: { mode: 'hard', until: null, blocking: { schedule: true, manual: true }, stopping: [] } });
   await s.at(0, 'launchbox');
   assert.equal(s.broker.snapshot().launchboxPause, 'hard');
-  assert.equal((await s.phone('GET', '/api/state')).launchboxPause, 'hard', 'the page is told');
+  assert.equal((await s.page()).launchboxPause, 'hard', 'the page is told');
   s.spool.put({ type: 'resume' });
   await s.at(0, 'minute');
   const puts = () => s.lbFake.requests.filter((r) => r.method === 'PUT' && r.path === '/api/pause').map((r) => JSON.parse(r.body).mode);
@@ -789,9 +839,9 @@ test('a Hold from the phone reaches LaunchBox, and the next snapshot shows the h
   holdable(s);
   await s.at(0, 'launchbox');
   assert.equal(s.broker.snapshot().projects[0].heldAt, null);
-  const { seq } = await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
+  const { n } = await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
   await s.broker.tick('relay');
-  assert.equal(s.broker.snapshot().answers.find((a) => a.seq === seq).status, 200);
+  assert.equal(s.broker.snapshot().answers.find((a) => a.n === n).status, 200);
   assert.equal(holds(s), 1);
   assert.equal(s.broker.snapshot().projects[0].heldAt, HELD_AT, 'no LaunchBox tick was needed');
 });
@@ -812,11 +862,309 @@ test('a Hold older than 10 minutes is not acted on', async (t) => {
   holdable(s);
   await s.at(0, 'launchbox');
   s.net.down = true;
-  const { seq } = await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
+  const { n } = await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
   await s.at(11 * 60_000, 'minute');
   s.net.down = false;
   await s.broker.tick('relay');
-  assert.equal(s.broker.snapshot().answers.find((a) => a.seq === seq).status, 410);
+  assert.equal(s.broker.snapshot().answers.find((a) => a.n === n).status, 410);
   assert.equal(holds(s), 0);
 });
 
+
+// ---- Sealed messages: the relay holds envelopes only; the broker seals what it sends and opens what it receives.
+const BIN = new URL('../bin/frontdesk.mjs', import.meta.url).pathname;
+const logged = (s, re) => s.logs.filter((l) => re.test(l)).length;
+const idleAgent = (s, seq = 1) => s.setAgents([agentRow({ id: 'w1:p1', status: 'idle', cwd: s.proj, seq })]);
+const reply = (text = 'once', agentSeq = 1) => ({ action: 'session.reply', agentId: 'w1:p1', agentSeq, text });
+const post = async (s, sealed) => (await s.call('POST', '/api/answer', { sealed })).status;
+
+test('no pairing means no snapshot is sent, and status says to run frontdesk pair', async (t) => {
+  const s = await setup(t, { paired: false });
+  s.blocked();
+  await s.at(0); await s.at(20_000);
+  assert.deepEqual(s.net.puts, [], 'no snapshot is sent');
+  const state = await (await s.call('GET', '/api/state')).json();
+  assert.equal(state.sealed, null);
+  assert.equal(state.laptopSeenAt, null);
+  assert.equal(s.pushes.length, 1, 'a push needs no pairing');
+  // Nothing is performed either: an answer sits at the relay, and the pairing is gone.
+  const item = openItems(s)[0];
+  await s.repair();
+  await s.answer({ id: item.id, action: 'dialog.allow', code: item.code });
+  deletePairing(s.dir);
+  await s.broker.tick('relay');
+  assert.deepEqual(s.keys(), [], 'no key was sent');
+  assert.equal(logged(s, /^answer refused: pairing$/), 1);
+  assert.deepEqual(s.net.puts, []);
+  const home = path.join(s.root, 'home');
+  fs.mkdirSync(home);
+  fs.symlinkSync(s.dir, path.join(home, 'personal'));
+  const r = spawnSync(process.execPath, [BIN, 'status'], { env: { ...process.env, FRONTDESK_HOME: home }, encoding: 'utf8', timeout: 10_000 });
+  assert.match(r.stdout + r.stderr, /run frontdesk pair/);
+});
+
+test('the snapshot at the relay is an envelope and opens with the phone\'s keys', async (t) => {
+  const s = await setup(t);
+  s.blocked();
+  await s.at(0); await s.at(20_000);
+  const state = await (await s.call('GET', '/api/state')).json();
+  assert.deepEqual(Object.keys(state).sort(), ['laptopSeenAt', 'now', 'sealed']);
+  assert.deepEqual(Object.keys(state.sealed).sort(), ['ct', 'iv', 'n', 'pid', 'v']);
+  assert.equal(state.sealed.pid, s.phone.pid);
+  assert.ok(!JSON.stringify(state).includes('herdr'), 'no field of the snapshot is in the clear');
+  const snap = await s.phone.open(state);
+  assert.equal(snap.herdr, 'ok');
+  assert.equal(snap.items[0].kind, 'dialog');
+  const wrong = await open(s.phone.keys.toLaptop, { dir: 'to-phone', pid: s.phone.pid, last: 0, allowEqual: true }, state.sealed);
+  assert.deepEqual(wrong, { ok: false, reason: 'seal' }, 'the other direction\'s key does not open it');
+});
+
+test('an answer sealed by the phone is performed', async (t) => {
+  const s = await setup(t);
+  s.blocked();
+  await s.at(0); await s.at(20_000);
+  const item = openItems(s)[0];
+  const { n, status } = await s.answer({ id: item.id, action: 'dialog.allow', code: item.code });
+  assert.equal(n > 0, true);
+  await s.broker.tick('relay');
+  assert.deepEqual(s.keys(), [['agent', 'send-keys', 'w1:p1', '1']]);
+  const result = (await s.page()).answers.find((a) => a.n === n);
+  assert.deepEqual({ ok: result.ok, status: result.status }, { ok: true, status: 200 });
+  assert.equal(logged(s, /^answer dialog\.allow: 200/), 1);
+});
+
+test('an unsealed answer is refused and performs nothing', async (t) => {
+  const cheat = { events: [] };
+  const s = await setup(t, { relayWrap: (r) => ({ ...r, poll: async () => ({ events: cheat.events, seq: 3 }) }) });
+  s.blocked();
+  await s.at(0); await s.at(20_000);
+  const item = openItems(s)[0];
+  // A relay that cheats: it hands over the answer in the clear, and two broken envelopes.
+  cheat.events = [
+    { seq: 1, at: s.now(), type: 'answer', id: item.id, action: 'dialog.allow', code: item.code },
+    { seq: 2, at: s.now(), sealed: { v: 1, pid: s.phone.pid } },
+    { seq: 3, at: s.now(), sealed: null },
+  ];
+  await s.broker.tick('relay');
+  assert.deepEqual(s.keys(), [], 'nothing was performed');
+  assert.equal(openItems(s).length, 1, 'the item stays open');
+  assert.equal(logged(s, /^answer refused: shape$/), 3);
+  assert.ok(!s.logs.join('\n').includes(item.code), 'the code is not logged');
+});
+
+test('a Hold posted with the phone token and no key is refused', async (t) => {
+  const s = await setup(t);
+  holdable(s);
+  await s.at(0, 'launchbox');
+  const plain = await s.call('POST', '/api/answer', { action: 'project.hold', projectId: 'p1', heldAt: null });
+  assert.equal(plain.status, 400, 'the relay refuses it');
+  const poll = await (await s.call('GET', '/b/poll?since=0', undefined, BROKER)).json();
+  assert.deepEqual(poll.events, [], 'nothing was queued');
+  // An envelope under a key the broker does not share gets through the relay, which cannot tell.
+  const strange = await globalThis.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  assert.equal(await post(s, await s.phone.seal({ action: 'project.hold', projectId: 'p1', heldAt: null }, { key: strange })), 202);
+  await s.broker.tick('relay');
+  assert.equal(holds(s), 0, 'LaunchBox was not asked to hold');
+  assert.equal(logged(s, /^answer refused: seal$/), 1);
+});
+
+test('a replayed answer is refused', async (t) => {
+  const s = await setup(t);
+  idleAgent(s);
+  await s.at(0);
+  const env = await s.phone.seal(reply('once'));
+  assert.equal(await post(s, env), 202);
+  assert.equal(await post(s, env), 202, 'the relay cannot tell a replay');
+  assert.equal(await post(s, await s.phone.seal(reply('older'), { n: env.n - 5 })), 202);
+  await s.broker.tick('relay');
+  assert.deepEqual(s.prompts(), [['agent', 'prompt', 'w1:p1', 'once']], 'performed once');
+  assert.equal(logged(s, /^answer refused: counter$/), 2, 'the replay and the older counter');
+});
+
+test('an answer sealed for the other direction is refused', async (t) => {
+  const s = await setup(t);
+  idleAgent(s);
+  await s.at(0);
+  const { keys } = s.phone;
+  const wrongs = [
+    await s.phone.seal(reply('a'), { key: keys.toPhone, dir: 'to-phone' }),
+    await s.phone.seal(reply('b'), { dir: 'to-phone' }),   // the right key, the wrong direction
+    await s.phone.seal(reply('c'), { key: keys.toPhone }), // the wrong key, the right direction
+  ];
+  for (const e of wrongs) assert.equal(await post(s, e), 202);
+  assert.equal(await post(s, await s.phone.seal(reply('d'), { pid: 'another_pairing' })), 202);
+  await s.broker.tick('relay');
+  assert.deepEqual(s.prompts(), []);
+  assert.equal(logged(s, /^answer refused: seal$/), 3);
+  assert.equal(logged(s, /^answer refused: pairing$/), 1);
+});
+
+test('an answer whose own time is over 10 minutes old is refused, with a fresh relay time', async (t) => {
+  const s = await setup(t);
+  idleAgent(s);
+  await s.at(0);
+  const old = await s.answer({ action: 'policy.mute', minutes: 60 }, { sentAt: s.now() - 11 * 60_000 });
+  await s.broker.tick('relay');
+  assert.equal(s.mute.until, 0, 'the old mute did not start now');
+  const a = s.broker.snapshot().answers.find((x) => x.n === old.n);
+  assert.equal(a.status, 410);
+  assert.match(a.error, /older than 10 minutes/);
+  await s.answer({ action: 'policy.mute', minutes: 60 }, { sentAt: s.now() - 9 * 60_000 });
+  await s.broker.tick('relay');
+  assert.ok(s.mute.until > s.now(), 'nine minutes is still fresh');
+});
+
+test('an answer whose own time is 3 minutes ahead is refused and says the phone\'s clock', async (t) => {
+  const s = await setup(t);
+  idleAgent(s);
+  await s.at(0);
+  const ahead = await s.answer({ action: 'policy.mute', minutes: 60 }, { sentAt: s.now() + 3 * 60_000 });
+  await s.broker.tick('relay');
+  assert.equal(s.mute.until, 0);
+  const a = s.broker.snapshot().answers.find((x) => x.n === ahead.n);
+  assert.equal(a.ok, false);
+  assert.match(a.error, /the phone's clock/);
+  await s.answer({ action: 'policy.mute', minutes: 60 }, { sentAt: s.now() + 60_000 });
+  await s.broker.tick('relay');
+  assert.ok(s.mute.until > s.now(), 'a minute ahead is allowed');
+});
+
+test('a result names the answer\'s own counter', async (t) => {
+  const s = await setup(t);
+  idleAgent(s);
+  await s.at(0);
+  const a = await s.answer({ action: 'policy.mute', minutes: 60 });
+  const b = await s.answer({ action: 'policy.resume' });
+  await s.broker.tick('relay');
+  const answers = s.broker.snapshot().answers;
+  assert.deepEqual(answers.map((x) => x.n), [a.n, b.n]);
+  assert.ok(answers.every((x) => !('seq' in x)), 'the relay\'s mailbox number is not in a result');
+  assert.notEqual(a.n, a.seq);
+  assert.deepEqual((await s.page()).answers.map((x) => x.n), [a.n, b.n]);
+});
+
+test('a deleted state file does not stop the phone from opening the next snapshot', async (t) => {
+  const s = await setup(t);
+  s.blocked();
+  await s.at(0); await s.at(20_000);
+  const first = await s.page();
+  assert.equal(first.items.length, 1);
+  assert.ok(fs.existsSync(path.join(s.cfg.dir, 'broker-state.json')), 'the state file holds the counter');
+  fs.rmSync(path.join(s.cfg.dir, 'broker-state.json'));
+  s.restart();
+  await s.at(60_000, 'minute');
+  const next = await s.page();
+  assert.equal(next.laptopAt, s.now(), 'the phone opened the snapshot sent after the loss');
+});
+
+test('the relay\'s data file holds no marker text after a dialog, a reply and a hold', async (t) => {
+  const s = await setup(t);
+  holdable(s);
+  s.blocked();
+  s.spool.put({ type: 'note', cls: 'low', title: 'MARKER-NOTE-4471' });
+  await s.at(0); await s.at(0, 'launchbox'); await s.at(20_000);
+  const item = openItems(s).find((i) => i.kind === 'dialog');
+  const markers = ['MARKER-NOTE-4471', 'MARKER-REPLY-9032', 'sample.txt', 'notes-site', item.code, 'dialog.allow', 'session.reply', 'project.hold'];
+  const clean = () => {
+    const text = fs.readFileSync(s.relayData, 'utf8');
+    for (const m of markers) assert.ok(!text.includes(m), `the data file holds ${m}`);
+  };
+  await s.answer({ id: item.id, action: 'dialog.allow', code: item.code });
+  await s.answer({ action: 'session.reply', agentId: 'w1:p1', agentSeq: 7, text: 'MARKER-REPLY-9032' });
+  await s.answer({ action: 'project.hold', projectId: 'p1', heldAt: null });
+  clean(); // the answers wait at the relay
+  await s.broker.tick('relay');
+  await s.at(5000, 'launchbox');
+  assert.equal(holds(s), 1, 'the hold was performed, so the answers did open');
+  clean(); // and once taken
+  const stored = JSON.parse(fs.readFileSync(s.relayData, 'utf8'));
+  const opened = JSON.stringify(await s.phone.peek(stored.sealed));
+  assert.ok(opened.includes('MARKER-NOTE-4471'), 'the stored snapshot holds it, opened with the phone\'s keys');
+  assert.ok(opened.includes('notes-site'));
+});
+
+test('a new pairing starts its answer counter afresh', async (t) => {
+  const s = await setup(t);
+  idleAgent(s);
+  await s.at(0);
+  const old = s.phone;
+  await s.answer({ action: 'policy.mute', minutes: 60 }, { n: nextCounter(0, s.now()) + 10_000_000_000 });
+  await s.broker.tick('relay');
+  assert.ok(s.mute.until > s.now());
+  await s.repair();
+  await s.at(0, 'minute');
+  const fresh = await s.answer({ action: 'policy.resume' });
+  assert.ok(fresh.n < nextCounter(0, s.now()) + 10_000_000_000, 'the new phone counts from its own clock');
+  await s.broker.tick('relay');
+  assert.equal(s.mute.until, 0, 'the new phone\'s answer was performed');
+  // The phone of the earlier pairing is no longer heard.
+  assert.equal(await post(s, await old.seal({ action: 'policy.mute', minutes: 30 })), 202);
+  await s.broker.tick('relay');
+  assert.equal(s.mute.until, 0);
+  assert.equal(logged(s, /^answer refused: pairing$/), 1);
+});
+
+test('no key, counter or pairing value appears in the log or the audit file', async (t) => {
+  const s = await setup(t);
+  const SNAP_N = 8_800_000_000_001;
+  fs.writeFileSync(path.join(s.cfg.dir, 'broker-state.json'), JSON.stringify({ snapshotN: SNAP_N }));
+  s.restart();
+  idleAgent(s);
+  await s.at(0);
+  const base = 5_550_000_000_000;
+  const strange = await globalThis.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const env = await s.phone.seal(reply('go on'), { n: base + 1 });
+  await post(s, env);
+  await post(s, env);                                                       // a replay
+  await post(s, await s.phone.seal(reply('x'), { n: base + 2, key: strange })); // a foreign seal
+  await s.answer({ action: 'policy.mute', minutes: 60 }, { n: base + 3, sentAt: s.now() - 11 * 60_000 }); // stale
+  await s.answer({ action: 'policy.resume' }, { n: base + 4 });
+  await s.broker.tick('relay');
+  assert.equal(s.prompts().length, 1);
+  assert.ok(logged(s, /answer refused/) >= 2);
+  const pairing = JSON.parse(fs.readFileSync(path.join(s.cfg.dir, 'pairing.json'), 'utf8'));
+  const where = [
+    ['the log', s.logs.join('\n')], ['the audit file', fs.readFileSync(s.cfg.auditFile, 'utf8')],
+    ['a push', JSON.stringify(s.pushes)],
+  ];
+  const secrets = [pairing.laptopPrivate.d, pairing.laptopPublic, pairing.phonePublic, pairing.pid, ...[1, 2, 3, 4].map((i) => String(base + i)), String(SNAP_N + 1), String(SNAP_N)];
+  for (const [name, text] of where) for (const v of secrets) assert.ok(!text.includes(v), `${name} holds a pairing value or counter`);
+  const snaps = JSON.stringify(s.net.puts);
+  for (const v of [pairing.laptopPrivate.d, pairing.laptopPublic, pairing.phonePublic, pairing.pid, String(SNAP_N + 1)]) assert.ok(!snaps.includes(v), 'a snapshot holds a pairing value or its own counter');
+  const sent = (await (await s.call('GET', '/api/state')).json()).sealed;
+  assert.ok(sent.n > SNAP_N, 'the counter went on from the state file');
+});
+
+test('after a reset the old phone opens nothing and its answers are refused', async (t) => {
+  const s = await setup(t);
+  s.blocked();
+  await s.at(0); await s.at(20_000);
+  const item = openItems(s)[0];
+  assert.ok(s.net.puts.length > 0, 'while paired, snapshots go to the phone');
+  await s.answer({ id: item.id, action: 'dialog.allow', code: item.code }); // queued, not yet taken
+  const before = s.net.puts.length;
+  // The reset: pairing.json goes first, then the relay forgets; no phone comes, so the pairing ends there.
+  const say = [];
+  const client = createRelayClient({ url: s.relayUrl, token: BROKER });
+  let tick = 0;
+  const result = await pairCommand({ relay: client, dir: s.dir, reset: true, ask: async () => 'n', say: (l) => say.push(l), now: () => (tick += 60_000), waitMs: 0, pageUrl: 'https://fd.example.org' });
+  assert.equal(result.ok, false);
+  assert.ok(!fs.existsSync(path.join(s.dir, 'pairing.json')), 'the laptop forgot the old phone');
+  assert.equal((await s.call('GET', '/api/state')).status, 401, 'the old phone token no longer opens the mailbox');
+  assert.equal((await s.call('POST', '/api/answer', { sealed: await s.phone.seal({ id: item.id, action: 'dialog.allow', code: item.code }) })).status, 401, 'its answers are refused');
+  await s.broker.tick('relay');
+  await s.at(60_000, 'minute');
+  assert.deepEqual(s.keys(), [], 'the queued answer was not performed');
+  assert.equal(s.net.puts.length, before, 'nothing more is sealed for the old phone');
+});
+
+test('with no page address a push carries no link', async (t) => {
+  // The relay serves no page, so there is nothing a link could open.
+  const s = await setup(t, { publicUrl: '' });
+  s.blocked();
+  await s.at(0);
+  await s.at(21_000);
+  assert.equal(s.pushes.length, 1);
+  const item = openItems(s)[0];
+  assert.deepEqual(s.pushes[0], { title: 'Test', body: `Test ${item.id}`, group: 'test', level: 'timeSensitive' });
+});
