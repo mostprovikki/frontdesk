@@ -1,31 +1,10 @@
-# Three services. Only caddy publishes ports. Names and the bark prefix come from ~/frontdesk/.env,
-# written by deploy.sh; image names from versions.env.
+# Two services, and neither publishes a port. The server's shared Caddy (the repo vps-edge;
+# ~/edge on the server) holds 80 and 443 and reaches them on the network "edge", under names that
+# start with "frontdesk-". The bark prefix comes from ~/frontdesk/.env, written by deploy.sh;
+# image names from versions.env.
 name: frontdesk
 
 services:
-  caddy:
-    image: ${CADDY_IMAGE}
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      - RELAY_NAME=${RELAY_NAME}
-      - PUSH_NAME=${PUSH_NAME}
-      - BARK_PREFIX=${BARK_PREFIX}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      - relay
-      - bark
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "7"
-
   relay:
     image: ${NODE_IMAGE}
     restart: unless-stopped
@@ -38,6 +17,10 @@ services:
     volumes:
       - ../relay:/app/relay:ro
       - relay-data:/data
+    networks:
+      edge:
+        aliases:
+          - frontdesk-relay
     logging:
       driver: json-file
       options:
@@ -52,6 +35,10 @@ services:
       - BARK_SERVER_PROXY_HEADER=X-Forwarded-For
     volumes:
       - bark-data:/data
+    networks:
+      edge:
+        aliases:
+          - frontdesk-bark
     logging:
       driver: json-file
       options:
@@ -63,5 +50,8 @@ volumes:
     name: frontdesk-relay-data
   bark-data:
     name: frontdesk-bark-data
-  caddy-data:
-  caddy-config:
+
+# Made by the shared Caddy's own setup, not by this file.
+networks:
+  edge:
+    external: true

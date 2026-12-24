@@ -434,6 +434,10 @@ What the build changed or settled, by section. The plan's decision table holds t
   capped, until the sitting is done, and is then turned off.
 - **5.7, the service.** The label is `local.frontdesk.broker.<profile>`. The log is
   `broker.log` in the profile folder; at each start a log over 1 MiB is cut to its last 256 KiB.
+- **5.6, one Caddy for the server (2026-12-24).** The server already ran another app, whose
+  Caddy held 80 and 443. So frontdesk ships no Caddy any more: two services, no published port,
+  and a site file handed to the server's shared Caddy. Design:
+  `docs/superpowers/specs/2026-12-24-shared-edge-design.md` in the `vps-edge` repo.
 - **Section 9, the probe.** Task 6 was built before the phone probe (owner, 2026-12-24). The
   notes of section 11 are still open until the probe and the sitting.
 - **The whole-change review of 2026-12-24** (no P0, 5 P1, 12 P2) is folded in above. Left as

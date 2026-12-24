@@ -1,0 +1,24 @@
+# Frontdesk's two sites, for the server's shared Caddy (the repo vps-edge; ~/edge on the server).
+# deploy.sh fills the three placeholders in on the server, where the bark prefix lives, and gives
+# the file to ~/edge/add-site frontdesk. The shared Caddy knows nothing of this app's environment.
+# Caddy logs request lines only, never request bodies, and only for the relay's site.
+__RELAY_NAME__ {
+	log {
+		output stdout
+	}
+	reverse_proxy frontdesk-relay:8787 {
+		# The one header the relay reads for the client address (config: trustProxy).
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+__PUSH_NAME__ {
+	# No access log here: an encrypted push carries the Bark device key in its path.
+	@bark path /__BARK_PREFIX__ /__BARK_PREFIX__/*
+	handle @bark {
+		reverse_proxy frontdesk-bark:8080
+	}
+	handle {
+		respond 404
+	}
+}

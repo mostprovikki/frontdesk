@@ -40,18 +40,16 @@ test('the shipped file list holds nothing that git ignores', () => {
   assert.doesNotMatch(read('deploy/deploy.sh'), /\b(scp|rsync)\b/);
 });
 
-test('only caddy publishes ports, and only 80 and 443', () => {
+test('no service publishes a port, and both are on edge under frontdesk names', () => {
+  // The server's shared Caddy holds 80 and 443 and reaches these two on the network "edge".
   const s = services();
-  assert.deepEqual(Object.keys(s).sort(), ['bark', 'caddy', 'relay']);
+  assert.deepEqual(Object.keys(s).sort(), ['bark', 'relay']);
   for (const n of ['relay', 'bark']) {
-    assert.ok(!s[n].some((l) => /^\s+(ports|expose):/.test(l)), n + ' publishes a port');
+    const t = s[n].join('\n');
+    assert.doesNotMatch(t, /^\s+(ports|expose):/m, n + ' publishes a port');
+    assert.match(t, new RegExp('^    networks:\\n      edge:\\n        aliases:\\n          - frontdesk-' + n + '\\s*$', 'm'), n + ' is on edge as frontdesk-' + n);
   }
-  const i = s.caddy.findIndex((l) => /^\s+ports:/.test(l));
-  assert.ok(i >= 0);
-  const ports = [];
-  for (const l of s.caddy.slice(i + 1)) { const m = l.match(/^\s+-\s*"?(\d+):(\d+)(\/\w+)?"?\s*$/); if (!m) break; ports.push(m[1] + ':' + m[2]); }
-  for (const p of ports) assert.match(p, /^(80:80|443:443)$/);
-  assert.ok(ports.includes('80:80') && ports.includes('443:443'));
+  assert.match(read('deploy/compose.yaml'), /^networks:\s*\n  edge:\s*\n    external: true\s*$/m, 'edge is made outside this file');
 });
 
 test('the relay service runs as a non-root user with its data in a volume', () => {
@@ -70,7 +68,8 @@ test('the relay service runs as a non-root user with its data in a volume', () =
 
 test('every image is pinned', () => {
   const env = read('deploy/versions.env');
-  for (const k of ['CADDY_IMAGE', 'NODE_IMAGE', 'BARK_IMAGE']) {
+  assert.doesNotMatch(env, /CADDY_IMAGE/, 'the Caddy image belongs to the shared Caddy now');
+  for (const k of ['NODE_IMAGE', 'BARK_IMAGE']) {
     const m = env.match(new RegExp('^' + k + '=(\\S+)', 'm'));
     assert.ok(m, k + ' is named in versions.env');
     assert.match(m[1], /:v?[0-9][\w.-]*$/, k + ' has an explicit version tag');
@@ -78,8 +77,8 @@ test('every image is pinned', () => {
   }
   const compose = read('deploy/compose.yaml');
   const images = [...compose.matchAll(/^\s+image:\s*(\S+)/gm)].map((m) => m[1]);
-  assert.equal(images.length, 3);
-  for (const i of images) assert.match(i, /^\$\{(CADDY|NODE|BARK)_IMAGE\}$/, 'an image named outside versions.env: ' + i);
+  assert.equal(images.length, 2);
+  for (const i of images) assert.match(i, /^\$\{(NODE|BARK)_IMAGE\}$/, 'an image named outside versions.env: ' + i);
 });
 
 test('bark-server gets a URL prefix from the environment and no published port', () => {
@@ -87,11 +86,9 @@ test('bark-server gets a URL prefix from the environment and no published port',
   assert.match(b, /BARK_SERVER_URL_PREFIX=.*\$\{BARK_PREFIX/);
   assert.doesNotMatch(b, /^\s+(ports|expose):/m);
   assert.match(b, /:\/data\s*$/m);
-  const c = read('deploy/Caddyfile');
-  assert.match(c, /\{\$BARK_PREFIX\}/);
+  const c = read('deploy/site.caddy');
+  assert.match(c, /__BARK_PREFIX__/);
   assert.match(c, /respond[^\n]*404/);
-  assert.match(c, /reverse_proxy\s+bark:8080/);
-  assert.match(c, /reverse_proxy\s+relay:/);
   assert.match(c, /X-Forwarded-For/);
   assert.doesNotMatch(c, /log_body|request_body/i);
 });
@@ -187,9 +184,9 @@ test('each script passes a syntax check and stops with usage when an argument is
   assert.match(read('deploy/deploy.sh'), /^set -euo pipefail/m);
 });
 
-// One site of the Caddyfile: the lines between its opening line and the closing brace at column 0.
+// One site of the site file: the lines between its opening line and the closing brace at column 0.
 function site(name) {
-  const lines = read('deploy/Caddyfile').split('\n');
+  const lines = read('deploy/site.caddy').split('\n');
   const from = lines.findIndex((l) => l.startsWith(name + ' {'));
   assert.ok(from >= 0, 'no site ' + name);
   return lines.slice(from + 1, lines.indexOf('}', from)).join('\n');
@@ -197,8 +194,87 @@ function site(name) {
 
 test('the push site has no access log, and the relay site keeps its own', () => {
   // An encrypted push carries the Bark device key in its path, so that path must not be logged.
-  assert.doesNotMatch(site('{$PUSH_NAME}'), /^\s*log\b/m);
-  assert.match(site('{$RELAY_NAME}'), /^\s*log\b/m);
+  assert.doesNotMatch(site('__PUSH_NAME__'), /^\s*log\b/m);
+  assert.match(site('__RELAY_NAME__'), /^\s*log\b/m);
+});
+
+test('the site file names the two upstreams and has the three placeholders', () => {
+  const c = read('deploy/site.caddy');
+  assert.match(site('__RELAY_NAME__'), /reverse_proxy\s+frontdesk-relay:8787\b/);
+  assert.match(site('__PUSH_NAME__'), /reverse_proxy\s+frontdesk-bark:8080\b/);
+  assert.match(site('__PUSH_NAME__'), /path \/__BARK_PREFIX__ \/__BARK_PREFIX__\/\*/);
+  assert.doesNotMatch(c, /\{\$/, 'the shared Caddy knows nothing of this app\'s environment');
+  assert.doesNotMatch(c, /reverse_proxy\s+(relay|bark):/, 'only the frontdesk- names are used across edge');
+});
+
+// Stand-ins for ssh, docker, dig and curl. ssh runs the remote command here, with HOME as the
+// server's home; every call is recorded.
+function serverFixture({ addSite = true, network = 0, relayAddr = '192.0.2.10', pushAddr = '192.0.2.10', addSiteExit = 0 } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'fd-server-'));
+  const bin = join(dir, 'bin'); mkdirSync(bin);
+  const exe = (file, body) => { writeFileSync(file, '#!/usr/bin/env bash\n' + body); chmodSync(file, 0o755); };
+  exe(join(bin, 'ssh'), 'printf \'%s\\n\' "$*" >> "$FAKE/ssh.log"\nshift\neval "$*"\n');
+  exe(join(bin, 'docker'), 'printf \'%s\\n\' "$*" >> "$FAKE/docker.log"\nif [ "$1 $2" = "network inspect" ]; then exit "$FAKE_NETWORK"; fi\nexit 0\n');
+  exe(join(bin, 'dig'), 'case "$2" in relay.example.org) echo "$FAKE_RELAY_ADDR" ;; push.example.org) echo "$FAKE_PUSH_ADDR" ;; esac\n');
+  exe(join(bin, 'curl'), 'exit 0\n');
+  const home = join(dir, 'home'); mkdirSync(join(home, 'frontdesk', 'deploy'), { recursive: true });
+  if (addSite) {
+    mkdirSync(join(home, 'edge'));
+    exe(join(home, 'edge', 'add-site'), 'printf \'%s\\n\' "$*" > "$FAKE/add-site.args"\ncat > "$FAKE/add-site.input"\nexit "$FAKE_ADD_SITE_EXIT"\n');
+  }
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, HOME: home, FAKE: dir, FAKE_NETWORK: String(network), FAKE_RELAY_ADDR: relayAddr, FAKE_PUSH_ADDR: pushAddr, FAKE_ADD_SITE_EXIT: String(addSiteExit) };
+  const log = (name) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '');
+  return { dir, home, env, log, deploy: () => sh(['deploy/deploy.sh', 'vps.example.org', 'relay.example.org', 'push.example.org', 'https://page.example.org'], { env }) };
+}
+
+test('deploy.sh stops before shipping when the server has no add-site', () => {
+  for (const opts of [{ addSite: false }, { network: 1 }]) {
+    const f = serverFixture(opts);
+    const r = f.deploy();
+    assert.notEqual(r.status, 0, JSON.stringify(opts));
+    assert.match(r.stderr, /shared Caddy/, r.stderr);
+    assert.doesNotMatch(f.log('ssh.log'), /tar -x|rm -rf|docker volume|up -d/, 'nothing was shipped or started: ' + f.log('ssh.log'));
+  }
+});
+
+test('deploy.sh stops before shipping when a name does not resolve', () => {
+  const cases = [[{ relayAddr: '' }, /does not resolve/], [{ pushAddr: '' }, /does not resolve/], [{ pushAddr: '192.0.2.99' }, /different addresses/]];
+  for (const [opts, said] of cases) {
+    const f = serverFixture(opts);
+    const r = f.deploy();
+    assert.notEqual(r.status, 0, JSON.stringify(opts));
+    assert.match(r.stderr, said, r.stderr);
+    assert.equal(f.log('ssh.log'), '', 'the server was not even asked');
+  }
+});
+
+test('deploy.sh fills the site in on the server and gives it to add-site', () => {
+  const f = serverFixture();
+  writeFileSync(join(f.home, 'frontdesk', 'deploy', 'site.caddy'), read('deploy/site.caddy'));
+  writeFileSync(join(f.home, 'frontdesk', '.env'), 'NODE_IMAGE=node:22-alpine\nRELAY_NAME=relay.example.org\nPUSH_NAME=push.example.org\nBARK_PREFIX=0123abcd\n');
+  const send = () => sh(['-c', 'source deploy/deploy.sh; send_site "$1"', 'x', 'vps.example.org'], { env: f.env });
+  const r = send();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.log('add-site.args').trim(), 'frontdesk');
+  const sent = f.log('add-site.input');
+  assert.match(sent, /^relay\.example\.org \{$/m);
+  assert.match(sent, /^push\.example\.org \{$/m);
+  assert.match(sent, /path \/0123abcd \/0123abcd\/\*/);
+  // the filled-in site file holds no placeholder and no {$
+  assert.doesNotMatch(sent, /__[A-Z_]+__/);
+  assert.doesNotMatch(sent, /\{\$/);
+  assert.ok(!(r.stdout + r.stderr).includes('0123abcd'), 'the bark prefix is not printed');
+  // A site the shared Caddy refuses fails the deploy.
+  const bad = serverFixture({ addSiteExit: 1 });
+  writeFileSync(join(bad.home, 'frontdesk', 'deploy', 'site.caddy'), read('deploy/site.caddy'));
+  writeFileSync(join(bad.home, 'frontdesk', '.env'), 'RELAY_NAME=relay.example.org\nPUSH_NAME=push.example.org\nBARK_PREFIX=0123abcd\n');
+  assert.notEqual(sh(['-c', 'source deploy/deploy.sh; send_site "$1"', 'x', 'vps.example.org'], { env: bad.env }).status, 0);
+  // A server whose .env lacks a value sends nothing.
+  const half = serverFixture();
+  writeFileSync(join(half.home, 'frontdesk', 'deploy', 'site.caddy'), read('deploy/site.caddy'));
+  writeFileSync(join(half.home, 'frontdesk', '.env'), 'RELAY_NAME=relay.example.org\nPUSH_NAME=push.example.org\n');
+  assert.notEqual(sh(['-c', 'source deploy/deploy.sh; send_site "$1"', 'x', 'vps.example.org'], { env: half.env }).status, 0);
+  assert.equal(half.log('add-site.input'), '', 'add-site was not called');
 });
 
 // A stand-in for ssh: it records its arguments and its input, and answers from a file.

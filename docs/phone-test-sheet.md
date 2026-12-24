@@ -8,7 +8,8 @@ Use dummy text only until check 3 (the marker) has passed.
 
 ## You need
 
-- The VPS: its SSH host, with Docker installed and ports 80 and 443 free.
+- The VPS: its SSH host, with Docker installed and the server's shared Caddy set up. That is
+  done once for the server, from the `vps-edge` repo: `edge.sh <ssh host>`.
 - Two host names that point at it: one for the relay, one for pushes.
 - The static host for the page, under your own account. Its address is the **page origin**
   (`https://page.example.org`, scheme and host only). **Use a host name that serves nothing
@@ -19,7 +20,7 @@ Use dummy text only until check 3 (the marker) has passed.
 ## 1. Deploy (on the Mac, from the main checkout)
 
 ```bash
-deploy/deploy.sh <ssh host> <relay name> <push name> <page origin>   # ends with "the relay answers over https"
+deploy/deploy.sh <ssh host> <relay name> <push name> <page origin>   # sends the site to the shared Caddy; ends with "the relay answers over https"
 deploy/token.sh <ssh host>                                            # the broker's relay token and address into the profile config
 deploy/page.sh https://<relay name> <out folder>                      # the page's five files
 ```
