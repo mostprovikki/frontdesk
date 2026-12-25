@@ -39,7 +39,8 @@ deploy/page.sh https://<relay name> <out folder>                      # the page
    - `publicUrl`: the page origin. Without it `frontdesk pair` stops, and a push's link opens nothing.
    - `folders`: `["~/mydevelopment/frontdesk/.phone-test"]`. Create the folder with `mkdir .phone-test`
      (git-ignored). Widen it only after check 3.
-   - `bark.server`: the push address. `bark.deviceKey`: the key from the app. `bark.encrypt.key`
+   - `bark.server` and `bark.deviceKey`: run `deploy/bark-key.sh <ssh host>` in your own terminal and
+     type the key; it fills in both, and the server's alert settings. `bark.encrypt.key`
      and `bark.encrypt.iv`: the same two values as in the app.
    - `relay.url` and `relay.brokerToken` are already there: `token.sh` wrote them.
 5. Keep the Mac idle during each check. If the Mac had input in the last 60 s, a push waits 120 s.

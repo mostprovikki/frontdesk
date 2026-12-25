@@ -348,6 +348,52 @@ test('token.sh passes a syntax check and stops with usage unless it gets one hos
   }
 });
 
+// bark-key.sh with an ssh that runs the server's half here, in a home of its own.
+const KEY = 'AbCdEf0123456789xyzXYZ';
+function barkFixture({ env = 'RELAY_NAME=relay.example.org\nPUSH_NAME=push.example.org\nBARK_PREFIX=0123abcd\n', edge = true, exit = 0 } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'fd-bark-')), bin = join(dir, 'bin'), server = join(dir, 'server');
+  mkdirSync(bin); mkdirSync(join(server, 'frontdesk'), { recursive: true });
+  if (edge) mkdirSync(join(server, 'edge'));
+  if (env !== null) writeFileSync(join(server, 'frontdesk', '.env'), env);
+  writeFileSync(join(bin, 'ssh'), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${dir}/argv"\n[ ${exit} = 0 ] || exit ${exit}\nshift\nHOME="${server}" exec bash -c "$*"\n`);
+  chmodSync(join(bin, 'ssh'), 0o755);
+  const home = join(dir, 'home'), cfg = join(home, 'personal', 'config.json');
+  mkdirSync(dirname(cfg), { recursive: true });
+  const before = { folders: ['~/notes'], bark: { server: 'https://old.example.org', deviceKey: '', encrypt: { key: '', iv: '' } } };
+  writeFileSync(cfg, JSON.stringify(before), { mode: 0o600 });
+  const run = (input, ...args) => sh(['deploy/bark-key.sh', ...(args.length ? args : ['vps.example.org'])], { input, env: { ...process.env, PATH: bin + ':' + process.env.PATH, FRONTDESK_HOME: home } });
+  return { dir, server, cfg, before, run, config: () => JSON.parse(readFileSync(cfg, 'utf8')), alert: join(server, 'edge', '.env') };
+}
+
+test('bark-key.sh puts the key on this Mac and on the server, and shows it nowhere', () => {
+  const f = barkFixture(), r = f.run(KEY + '\n');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(f.config(), { ...f.before, bark: { ...f.before.bark, server: 'https://push.example.org/0123abcd', deviceKey: KEY } });
+  assert.equal(statSync(f.cfg).mode & 0o777, 0o600);
+  assert.equal(readFileSync(f.alert, 'utf8'), `ALERT_WEBHOOK_URL=http://frontdesk-bark:8080/0123abcd/push\nALERT_CONTAINER=frontdesk-bark-1\nALERT_DEVICE_KEY=${KEY}\n`);
+  assert.equal(statSync(f.alert).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(join(f.server, 'edge')), ['.env'], 'no half-written file is left');
+  for (const [what, text] of [['output', r.stdout + r.stderr], ['ssh arguments', readFileSync(join(f.dir, 'argv'), 'utf8')]]) {
+    assert.ok(!text.includes(KEY), 'the key is in the ' + what);
+    assert.ok(!text.includes('0123abcd'), 'the prefix is in the ' + what);
+  }
+});
+
+test('bark-key.sh changes nothing when the key or the server is not right', () => {
+  const cases = [['empty', '\n', {}], ['a whole address', 'https://push.example.org/0123abcd/' + KEY + '\n', {}], ['shell text', 'a$(id)bbbbbbbbbbbb\n', {}],
+    ['no deploy yet', KEY + '\n', { env: null }], ['no prefix', KEY + '\n', { env: 'PUSH_NAME=push.example.org\n' }], ['no shared Caddy', KEY + '\n', { edge: false }], ['no connection', KEY + '\n', { exit: 255 }]];
+  for (const [what, input, opts] of cases) {
+    const f = barkFixture(opts), r = f.run(input);
+    assert.notEqual(r.status, 0, what);
+    assert.deepEqual(f.config(), f.before, what);
+    assert.ok(!existsSync(f.alert), what);
+    assert.ok(!(r.stdout + r.stderr).includes(KEY), what + ': the key is printed');
+  }
+  const f = barkFixture();
+  assert.equal(f.run(KEY + '\n', 'a', 'b').status, 2);
+  assert.ok(!existsSync(join(f.dir, 'argv')), 'ssh was not called');
+});
+
 test('the config a first deploy writes is one the relay starts on', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fd-first-')), file = join(dir, 'config.json');
   assert.equal(mergeConfig(file, 'https://page.example.com').status, 0);
