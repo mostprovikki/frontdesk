@@ -33,6 +33,8 @@ services:
     environment:
       - BARK_SERVER_URL_PREFIX=/${BARK_PREFIX}
       - BARK_SERVER_PROXY_HEADER=X-Forwarded-For
+      # No batch pushes: frontdesk sends none, and a malformed one stops bark-server v2.4.1.
+      - BARK_SERVER_MAX_BATCH_PUSH_COUNT=0
     volumes:
       - bark-data:/data
     networks:

@@ -15,7 +15,7 @@ Use dummy text only until check 3 (the marker) has passed.
   (`https://page.example.org`, scheme and host only). **Use a host name that serves nothing
   else.** Any other page on the same host name could use this phone's keys, and so type into
   your sessions.
-- The Bark app on the phone, with Time Sensitive notifications allowed.
+- The Bark app on the phone, installed but **with notifications not yet allowed**: step 3 below.
 
 ## 1. Deploy (on the Mac, from the main checkout)
 
@@ -28,8 +28,13 @@ deploy/page.sh https://<relay name> <out folder>                      # the page
 1. Upload the five files of `<out folder>` to the static host.
 2. `deploy.sh` prints a command that shows the push address prefix. Run it. The push address is
    `https://<push name>/<prefix>`.
-3. In the Bark app: add that address as a server, copy its device key, and set Push Encryption to
-   AES-128-CBC with a key and an iv of 16 characters each.
+3. In the Bark app, **in this order**. The app comes with its maker's public server in the list,
+   and gives this phone's push token to every listed server once notifications are allowed.
+   - Add the push address as a server. Type it; the camera is not needed.
+   - Delete `api.day.app` from the server list.
+   - Now allow notifications, with Time Sensitive on. Refuse Critical Alerts, the camera and photos.
+   - Check that the list holds only your own server. Copy its device key.
+   - Set Push Encryption to AES-128-CBC with a key and an iv of 16 characters each.
 4. Put these into `~/.frontdesk/personal/config.json` (`node bin/frontdesk.mjs status` creates it):
    - `publicUrl`: the page origin. Without it `frontdesk pair` stops, and a push's link opens nothing.
    - `folders`: `["~/mydevelopment/frontdesk/.phone-test"]`. Create the folder with `mkdir .phone-test`

@@ -84,6 +84,8 @@ test('every image is pinned', () => {
 test('bark-server gets a URL prefix from the environment and no published port', () => {
   const b = services().bark.join('\n');
   assert.match(b, /BARK_SERVER_URL_PREFIX=.*\$\{BARK_PREFIX/);
+  // A batch push with a group that is not text stops bark-server v2.4.1; frontdesk sends none.
+  assert.match(b, /BARK_SERVER_MAX_BATCH_PUSH_COUNT=0$/m);
   assert.doesNotMatch(b, /^\s+(ports|expose):/m);
   assert.match(b, /:\/data\s*$/m);
   const c = read('deploy/site.caddy');
