@@ -257,6 +257,8 @@ try {
     check('a page with no keys and no pairing link offers no pairing and says to open Frontdesk from the Home Screen',
       /Open Frontdesk from the Home Screen/.test(said) && await visible(x.pg, '#pairElsewhere') && !(await visible(x.pg, '#pairCode')) && !(await visible(x.pg, '#pairBtn')) && x.calls.length === 0,
       `said=${said.slice(0, 100)} calls=${x.calls.length}`);
+    const looks = await x.pg.evaluate(() => `${document.querySelector('#pairView h2').textContent} | ${document.querySelector('#connText').textContent}`);
+    check('a page that offers no pairing does not read as a broken pairing', /card is waiting there/.test(said) && !/not paired|pair this phone/i.test(`${said} ${looks}`), `${looks} | ${said}`);
     await x.close();
   }
 
@@ -433,9 +435,19 @@ try {
   check('the nudge target lists only idle or done sessions', JSON.stringify(targets) === JSON.stringify(['w1:p1', 'w1:p3']), JSON.stringify(targets));
   await page.selectOption('#nudgeTarget', 'w1:p3');
   await page.fill('#nudgeText', 'Keep the old API name.');
-  await page.click('#nudgeSend');
+  // On the iPhone a tap on a button leaves the keyboard's focus in the box; a script click does too.
+  // The box is off the screen at first, so the note is in view only if the page brings it there.
+  await page.focus('#nudgeText');
+  await page.evaluate(() => { scrollTo(0, 0); document.querySelector('#nudgeSend').click(); });
   const nudge = await lastAnswer(3);
   check('a nudge posts session.reply to the chosen session', JSON.stringify(nudge) === JSON.stringify({ action: 'session.reply', agentId: 'w1:p3', agentSeq: 13, text: 'Keep the old API name.' }), JSON.stringify(nudge));
+  await page.waitForTimeout(700);
+  const after = await page.evaluate(() => {
+    const r = document.querySelector('#nudgeNote').getBoundingClientRect();
+    return { focus: document.activeElement?.id || '', top: Math.round(r.top), bottom: Math.round(r.bottom), bar: Math.round(document.querySelector('header').getBoundingClientRect().bottom), high: innerHeight, note: document.querySelector('#nudgeNote').textContent };
+  });
+  check('a sent reply lets the keyboard go', after.focus !== 'nudgeText', JSON.stringify(after));
+  check('a sent reply leaves its note in view', !!after.note && after.top >= after.bar && after.bottom <= after.high, JSON.stringify(after));
 
   // Mute.
   await page.click('#muteHour');

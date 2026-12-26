@@ -145,8 +145,9 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
   }
 
   function toPair(message) {
-    view('pairView'); conn('muted', 'Not paired'); show('alert', false);
+    view('pairView'); conn('muted', mayPair ? 'Not paired' : 'Browser page'); show('alert', false);
     show('pairForm', mayPair); show('pairElsewhere', !mayPair);
+    $('pairTitle').textContent = mayPair ? 'Pair this phone' : 'You are in the browser';
     const code = linkCode();
     if (code && !$('pairCode').value) $('pairCode').value = code;
     if (message !== undefined) $('pairNote').textContent = message;
@@ -589,6 +590,10 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
     const agentId = $('nudgeTarget').value;
     if (!agentId) { $('nudgeNote').textContent = 'Pick a session first.'; return; }
     if (!text) { $('nudgeNote').textContent = 'Type a reply first.'; return; }
+    // The keyboard goes first. While the box has the focus, iOS keeps its own word suggestion
+    // painted over an emptied box, and scrolls to hold the box in view as the rows above change.
+    $('nudgeText').blur();
+    setTimeout(() => $('nudgeNote').scrollIntoView({ block: 'center' }), 350); // once the keyboard is down
     $('nudgeSend').disabled = true;
     const n = await post({ action: 'session.reply', agentId, agentSeq: agentSeqs.get(agentId), text }, $('nudgeNote'));
     if (n) { nudgeN = n; $('nudgeText').value = ''; }
