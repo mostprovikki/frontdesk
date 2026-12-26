@@ -5,49 +5,126 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Frontdesk">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="">
 <title>Frontdesk</title>
+<link rel="apple-touch-icon" href="icon.png">
 <meta name="build" content="">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' __RELAY_ORIGIN__; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' __RELAY_ORIGIN__; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="system.css">
 <style>
-  /* Page-only layout. Every colour comes from a system.css token. */
-  .phone { max-width: 560px; padding: 14px 14px calc(44px + env(safe-area-inset-bottom)); }
-  .phone .sect { margin-top: 20px; }
-  .phone .btn { height: 44px; padding: 0 18px; }   /* a thumb needs more than the pointer-sized 34px */
-  .phone select { height: 44px; }
-  .phone .rowline { flex-wrap: wrap; }
-  .phone textarea {
-    width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px;
-    padding: 11px 12px; font: inherit; color: var(--ink); background: var(--surface); min-height: 72px; resize: vertical;
+  /* Page-only layout. Every colour comes from a system.css token, one meaning for each hue. */
+  /* The page follows the phone: app.js sets the theme. Until then nothing flashes in the wrong one. */
+  html:not([data-theme]) body { animation: late 0s 2s both; }
+  @keyframes late { from { visibility: hidden; } to { visibility: visible; } }
+  body { -webkit-tap-highlight-color: transparent; }
+
+  .appbar {
+    height: auto; min-height: 54px; padding: env(safe-area-inset-top) 18px 0; gap: 10px;
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
   }
-  .phone input[type="text"] {
-    width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px;
-    padding: 11px 12px; font: inherit; color: var(--ink); background: var(--surface);
+  .appbar .state { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .bell { width: 26px; height: 26px; flex: none; border-radius: 7px; background: var(--info-fill); color: var(--on-fill); padding: 4px; }
+
+  .phone { max-width: 560px; padding: 16px 14px calc(44px + env(safe-area-inset-bottom)); }
+  .phone .sect { margin: 26px 0 0; }
+  .phone .sect__t { margin: 0 4px 10px; gap: 8px; font-size: 14.5px; letter-spacing: -.01em; }
+  .phone .card, .phone .blank { border-radius: 14px; }
+  .phone .card__body { padding: 16px; gap: 12px; }
+  .phone .card__body > * { margin: 0; }
+  .phone .row { padding: 13px 16px; }
+  .phone .banner { border-radius: 12px; margin-bottom: 10px; line-height: 1.5; }
+  .count {
+    min-width: 21px; height: 21px; padding: 0 6px; border-radius: 11px; display: inline-grid; place-items: center;
+    background: var(--surface-3); color: var(--ink-2); font-size: 11.5px; font-weight: 600;
   }
-  .phone textarea:focus, .phone input[type="text"]:focus { outline: 2px solid var(--info); outline-offset: 1px; }
-  .detail { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .count:empty { display: none; }
+
+  /* What a thumb touches: 48px, and the choices share the width. */
+  .phone .btn { height: 48px; padding: 0 18px; justify-content: center; border-radius: 11px; font-size: 14.5px; font-weight: 600; }
+  .phone .btn:active { transform: scale(.985); }
+  .choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+  .phone .btn--ghost { font-weight: 500; }
+  .phone select { height: 48px; border-radius: 11px; padding: 0 12px; font-size: 14.5px; }
+  .phone textarea, .phone input[type="text"] {
+    width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 11px;
+    padding: 12px 13px; font: inherit; color: var(--ink); background: var(--surface-2);
+  }
+  .phone textarea { min-height: 76px; resize: none; display: block; }
+  .phone textarea:focus, .phone input[type="text"]:focus, .phone select:focus {
+    outline: 0; border-color: var(--info); box-shadow: 0 0 0 3px var(--info-ring);
+  }
+  .phone .btn:focus-visible, .setup summary:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+
+  /* The first look: how much waits, what runs, and how much of Claude is used. */
+  .over { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .over__t { padding: 14px 6px 13px 16px; }
+  .over__t + .over__t { border-left: 1px solid var(--line-2); }
+  .over__n { display: block; font-size: 27px; font-weight: 600; line-height: 1.1; letter-spacing: -.03em; }
+  .over__n[data-on="1"] { color: var(--info); }
+  .over__k { display: block; margin-top: 3px; font-size: 12px; color: var(--ink-2); }
+  .use { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 13px 16px 15px; border-top: 1px solid var(--line-2); }
+  .use:empty { display: none; }
+  .use__l { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
+  .use__l .mono { color: var(--ink); }
+  .use__b { height: 5px; margin-top: 7px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+  .use__b > i { display: block; height: 100%; border-radius: 3px; background: var(--info); }
+  .use__b[data-near="1"] > i { background: var(--warn-fill); }
+
+  /* A card that asks something: what it is on the left, the question in full, then the choice. */
+  .ask { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .glyph { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-3); color: var(--ink-2); }
+  .glyph svg { width: 18px; height: 18px; }
+  .ask .row__n { white-space: normal; font-size: 14.5px; font-weight: 600; line-height: 1.35; letter-spacing: -.005em; }
+  .detail { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+  .snippet { max-height: 264px; overflow-y: auto; border-radius: 10px; font-size: 11.5px; line-height: 1.65; -webkit-overflow-scrolling: touch; }
+  .note:empty { display: none; }
+  .item--target { border-color: var(--info); box-shadow: 0 0 0 3px var(--info-ring); }
   #muteState { margin: 0; }
-  .snippet { max-height: 340px; overflow-y: auto; }
+
   .siderow { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .cell { min-width: 0; }
+  .cell__l1, .cell__l2 { overflow-wrap: anywhere; }
+  .phone .siderow .state { font-size: 12.5px; }
+  #recent .state { align-items: baseline; }
+  #sessions .cell__l2, #waiting .cell__l2 { column-gap: 4px; }
   /* A project row: name and counts on the left; its state, then its one action, on the right. */
   .projrow { align-items: start; row-gap: 8px; }
-  .projrow__side { display: grid; justify-items: end; gap: 8px; }
+  .projrow__side { display: grid; justify-items: end; gap: 9px; }
   .projrow .cell__l2 { row-gap: 2px; }
   .projrow__n { white-space: nowrap; }
   .projrow__note { grid-column: 1 / -1; }
-  .projrow__note:empty { display: none; }
-  .cell { min-width: 0; }
-  .cell__l1, .cell__l2 { overflow-wrap: anywhere; }
-  .item--target { outline: 2px solid var(--info); outline-offset: 2px; }
-  .count { color: var(--ink-2); font-weight: 500; }
-  .letters { margin: 0; font-size: 27px; font-weight: 600; letter-spacing: 0.12em; text-align: center; }
-  .setup { margin-top: 26px; }
-  .setup summary { cursor: pointer; padding: 10px 0; }
+  .projrow .btn { height: 44px; min-width: 92px; padding: 0 14px; font-size: 13.5px; font-weight: 500; }
+  .aside { margin: 14px 4px 8px; }
+
+  /* Pairing: one thing on the screen. */
+  .solo { text-align: center; padding: 30px 6px 0; }
+  .solo .bell { width: 58px; height: 58px; border-radius: 15px; padding: 9px; }
+  .solo h2 { margin: 16px 0 6px; font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+  .solo .t-body { margin: 0 auto 20px; max-width: 34ch; color: var(--ink-2); line-height: 1.5; }
+  .solo .stack { gap: 14px; }
+  .solo #pairCode {
+    height: 68px; text-align: center; font: 600 27px/1 var(--mono); letter-spacing: .32em; text-indent: .32em;
+    border-radius: 14px; background: var(--surface);
+  }
+  .solo #pairCode::placeholder { font: 400 14.5px/1 var(--sans); letter-spacing: 0; color: var(--ink-3); }
+  .solo #pairBtn { width: 100%; }
+  .letters { margin: 4px 0 22px; display: flex; justify-content: center; gap: 6px; font-size: 24px; font-weight: 600; }
+  .letters i {
+    font-style: normal; width: 44px; height: 56px; display: grid; place-items: center;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--shadow-1);
+  }
+  .letters b { width: 8px; }
+
+  .setup { margin-top: 30px; }
+  .setup summary { cursor: pointer; padding: 12px 4px; font-weight: 500; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <header class="appbar">
+  <svg class="bell" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.6" r="1.5"/><path d="M4.6 16a7.4 7.4 0 0 1 14.8 0z"/><rect x="3" y="17.4" width="18" height="2.2" rx="1.1"/></svg>
   <h1 class="appbar__brand">Frontdesk</h1>
   <span class="appbar__spacer"></span>
   <span id="conn" class="state state--muted"><span class="state__dot"></span><span id="connText">Connecting</span></span>
@@ -65,34 +142,37 @@
     <div class="rowline" style="margin-top:18px"><span class="spin"></span><span class="t-meta">Loading what the laptop last reported</span></div>
   </section>
 
-  <section id="pairView" hidden>
-    <div class="sect">
-      <h2 class="sect__t">Pair this phone</h2>
-      <div class="card"><div class="card__body stack">
-        <div id="pairForm" class="stack" hidden>
-          <p class="t-body">Type the 6-digit code from the laptop. Get one there with: frontdesk pair. A code works once and lasts 10 minutes.</p>
-          <input id="pairCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Pairing code">
-          <div class="rowline"><button id="pairBtn" class="btn btn--primary">Pair</button></div>
-        </div>
-        <p id="pairElsewhere" class="t-body" hidden>Open Frontdesk from the Home Screen. This page is not paired and was not opened by a pairing link, so it does not offer pairing.</p>
-        <span id="pairNote" class="t-meta" role="status"></span>
-      </div></div>
+  <section id="pairView" class="solo" hidden>
+    <svg class="bell" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.6" r="1.5"/><path d="M4.6 16a7.4 7.4 0 0 1 14.8 0z"/><rect x="3" y="17.4" width="18" height="2.2" rx="1.1"/></svg>
+    <h2>Pair this phone</h2>
+    <div id="pairForm" class="stack" hidden>
+      <p class="t-body">Type the 6-digit code from the laptop. Get one there with <span class="mono">frontdesk pair</span>. It works once and lasts 10 minutes.</p>
+      <input id="pairCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Pairing code">
+      <button id="pairBtn" class="btn btn--primary">Pair</button>
     </div>
+    <p id="pairElsewhere" class="t-body" hidden>Open Frontdesk from the Home Screen. This page is not paired and was not opened by a pairing link, so it does not offer pairing.</p>
+    <p id="pairNote" class="t-meta note" role="status"></p>
   </section>
 
-  <section id="lettersView" hidden>
-    <div class="sect">
-      <h2 class="sect__t">Compare the letters</h2>
-      <div class="card"><div class="card__body stack">
-        <p class="t-body">The laptop shows six letters. Tap They match only if they are the same as these.</p>
-        <p id="letters" class="letters mono"></p>
-        <div class="rowline"><button id="theyMatch" class="btn btn--primary">They match</button><button id="theyDiffer" class="btn">They differ</button></div>
-        <span id="lettersNote" class="t-meta" role="status"></span>
-      </div></div>
-    </div>
+  <section id="lettersView" class="solo" hidden>
+    <svg class="bell" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.6" r="1.5"/><path d="M4.6 16a7.4 7.4 0 0 1 14.8 0z"/><rect x="3" y="17.4" width="18" height="2.2" rx="1.1"/></svg>
+    <h2>Compare the letters</h2>
+    <p class="t-body">The laptop shows six letters. Tap They match only if they are the same as these.</p>
+    <p id="letters" class="letters mono"></p>
+    <div class="choices"><button id="theyMatch" class="btn btn--primary">They match</button><button id="theyDiffer" class="btn">They differ</button></div>
+    <p id="lettersNote" class="t-meta note" role="status"></p>
   </section>
 
   <section id="mainView" hidden>
+    <div class="card" id="overview">
+      <div class="over">
+        <div class="over__t"><span id="overNeed" class="over__n mono"></span><span class="over__k">Need you</span></div>
+        <div class="over__t"><span id="overWork" class="over__n mono"></span><span class="over__k">Working</span></div>
+        <div class="over__t"><span id="overRun" class="over__n mono"></span><span class="over__k">Beads running</span></div>
+      </div>
+      <div id="usage" class="use"></div>
+    </div>
+
     <div class="sect">
       <h2 class="sect__t">Needs you <span id="needCount" class="mono count"></span></h2>
       <div id="items" class="stack"></div>
@@ -113,27 +193,27 @@
       <div class="card"><div class="card__body stack">
         <select id="nudgeTarget" aria-label="Session to reply to"></select>
         <textarea id="nudgeText" maxlength="2000" placeholder="One short reply, for example: keep the old API name" aria-label="Reply to the session"></textarea>
-        <div class="rowline"><button id="nudgeSend" class="btn btn--primary">Send the reply</button><span id="nudgeNote" class="t-meta"></span></div>
+        <button id="nudgeSend" class="btn btn--primary">Send the reply</button>
+        <span id="nudgeNote" class="t-meta note"></span>
       </div></div>
     </div>
 
     <div class="sect" id="projectsSect">
       <h2 class="sect__t">Projects <span id="projCount" class="mono count"></span></h2>
       <div id="projects"></div>
-      <div id="waiting" style="margin-top:8px"></div>
-      <div id="usage" class="t-meta" style="margin-top:8px"></div>
+      <div id="waiting"></div>
     </div>
 
     <div class="sect">
       <h2 class="sect__t">Pushes</h2>
       <div class="card"><div class="card__body stack">
         <p id="muteState" class="t-body"></p>
-        <div class="rowline">
+        <div class="choices">
           <button id="muteHour" class="btn">Mute 1 hour</button>
           <button id="muteMorning" class="btn">Mute until 07:00</button>
-          <button id="muteResume" class="btn">Resume pushes</button>
         </div>
-        <span id="muteNote" class="t-meta"></span>
+        <button id="muteResume" class="btn btn--ghost">Resume pushes</button>
+        <span id="muteNote" class="t-meta note"></span>
       </div></div>
     </div>
 
@@ -146,7 +226,7 @@
       <summary class="t-meta">This phone</summary>
       <div class="card"><div class="card__body stack">
         <p class="t-body">This phone holds a token and keys for the relay at <span class="mono" id="origin"></span>. Unpairing removes them, and using it again means pairing again.</p>
-        <div class="rowline"><button id="unpair" class="btn btn--ghost">Unpair this phone</button></div>
+        <button id="unpair" class="btn">Unpair this phone</button>
       </div></div>
     </details>
   </section>

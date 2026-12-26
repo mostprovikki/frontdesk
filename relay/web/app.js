@@ -4,6 +4,13 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
 
 (() => {
   const $ = (id) => document.getElementById(id);
+  // The page is as light or as dark as the phone, also when that changes while it is open.
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const theme = () => {
+    document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim();
+  };
+  theme(); dark.addEventListener('change', theme);
   const KEY = 'frontdeskToken';
   let token = localStorage.getItem(KEY) || '';
   let lastOk = null, busy = false, scrolled = false;
@@ -40,7 +47,24 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
   const view = (name) => { for (const v of ['loadView', 'pairView', 'lettersView', 'mainView']) show(v, v === name); };
   const conn = (cls, text) => { $('conn').className = `state state--${cls}`; $('connText').textContent = text; };
   const banner = (text) => { $('alertText').textContent = text; show('alert', true); };
-  const blank = (title, text) => h('div', { class: 'blank' }, h('div', {}, h('h4', { text: title }), h('p', { text })));
+  // Line drawings, one for each kind of card. They take the text colour and say nothing by hue.
+  const ICON = {
+    dialog: 'M9 9.2a3 3 0 1 1 4.2 2.7c-.8.4-1.2 1-1.2 1.9v.4M12 17.2v.1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
+    turn: 'M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z',
+    bead: 'M4.5 12a7.5 7.5 0 1 1 2.3 5.4M4.5 20v-4.5H9',
+    run: 'M12 8v4.5M12 16v.1M10.3 4.3 2.9 17.2A2 2 0 0 0 4.6 20.2h14.8a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z',
+    note: 'M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5M9 13h6M9 16.5h4',
+    calm: 'M5 12.5l4.5 4.5L19 7.5',
+  };
+  const glyph = (name, cls = 'glyph') => {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg'), line = document.createElementNS(NS, 'path');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: '18', height: '18', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+    line.setAttribute('d', ICON[name] || ICON.note);
+    svg.append(line);
+    return h('span', { class: cls }, svg);
+  };
+  const blank = (title, text) => h('div', { class: 'blank' }, glyph('calm', 'blank__icon'), h('div', {}, h('h4', { text: title }), h('p', { text })));
 
   const api = (method, path, body, { bearer = token, signal } = {}) => fetch(relay + path, {
     method,
@@ -107,7 +131,7 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
   function clearPage() {
     gen++; rendered = false;
     for (const id of ['items', 'notices', 'sessions', 'nudgeTarget', 'projects', 'waiting', 'recent']) $(id).replaceChildren();
-    for (const id of ['needCount', 'noticeCount', 'sessCount', 'projCount', 'usage', 'muteState', 'muteNote', 'nudgeNote', 'watchAlert']) $(id).textContent = '';
+    for (const id of ['needCount', 'noticeCount', 'sessCount', 'projCount', 'usage', 'overNeed', 'overWork', 'overRun', 'muteState', 'muteNote', 'nudgeNote', 'watchAlert']) $(id).textContent = '';
     $('nudgeText').value = '';
     for (const id of ['noticesSect', 'recentSect', 'watchAlert']) show(id, false);
     sent.clear(); projSent.clear(); projNote.clear(); agentSeqs.clear();
@@ -129,7 +153,10 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
   }
   function toLetters() {
     view('lettersView'); conn('muted', 'Pairing'); show('alert', false);
-    $('letters').textContent = session.letters;
+    // Six tiles in two groups; read as text they are still "ABC DEF".
+    const [a, b] = session.letters.split(' ');
+    const tiles = (part) => [...part].map((c) => h('i', { text: c }));
+    $('letters').replaceChildren(...tiles(a), h('b', { text: ' ' }), ...tiles(b));
     show('theyMatch', !session.rec.matched);
     $('lettersNote').textContent = session.rec.matched ? 'Waiting for the first report from the Mac. Answer y on the laptop if it still asks.' : '';
   }
@@ -168,10 +195,12 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
 
   function card(item, now, target) {
     const note = h('span', { class: 't-meta note' });
+    const finished = item.kind === 'bead' && !(item.actions || []).length; // done: it asks nothing
     const body = h('div', { class: 'card__body stack' },
-      h('div', { class: 'cell' },
-        h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: item.title })),
-        h('span', { class: 'cell__l2', text: `${KIND[item.kind] || item.kind} · ${ago(item.created, now)} ago` })));
+      h('div', { class: 'ask' }, glyph(finished ? 'calm' : item.kind),
+        h('div', { class: 'cell' },
+          h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: item.title })),
+          h('span', { class: 'cell__l2', text: `${finished ? 'Finished bead' : KIND[item.kind] || item.kind} · ${ago(item.created, now)} ago` }))));
     if (item.detail) {
       body.append(item.kind === 'dialog'
         ? h('pre', { class: 'snippet', text: item.detail })
@@ -191,7 +220,7 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
         const n = await post({ id: item.id, code: item.code, action: 'session.reply', text }, note);
         if (n) sent.set(item.id, { n, text: note.textContent, at: relayNow || Date.now() }); else unlock();
       });
-      body.append(box, h('div', { class: 'rowline' }, send));
+      body.append(box, send);
     } else if (item.actions.length) {
       const buttons = item.actions.filter((a) => LABEL[a]).map((action, n) => {
         const b = h('button', { class: n === 0 ? 'btn btn--primary' : 'btn', text: LABEL[action] });
@@ -203,7 +232,7 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
         });
         return b;
       });
-      body.append(h('div', { class: 'rowline' }, ...buttons));
+      body.append(h('div', { class: 'choices' }, ...buttons));
     } else if (item.kind === 'dialog') {
       body.append(h('p', { class: 't-meta', text: 'This dialog has a shape the laptop cannot read safely, so it is answered at the Mac only.' }));
     }
@@ -394,14 +423,29 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
     }
     const waiting = data.waiting || [];
     $('waiting').replaceChildren(...(waiting.length ? [
-      h('p', { class: 't-meta', text: `${waiting.length} finished bead${waiting.length === 1 ? ' waits' : 's wait'} to be merged at the Mac:` }),
+      h('p', { class: 't-meta aside', text: `${waiting.length} finished bead${waiting.length === 1 ? ' waits' : 's wait'} to be merged at the Mac:` }),
       h('div', { class: 'card' }, ...waiting.map((w) => h('div', { class: 'row' },
         h('span', { class: 'cell' },
           h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: w.title })),
           h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: w.branch }), ` · ${w.projectName}`))))),
     ] : []));
+  }
+
+  // The first look. A number is blue only where something waits for you: blue means "act".
+  function renderOverview(data) {
+    const need = (data.items || []).filter((i) => !isNotice(i)).length;
+    $('overNeed').textContent = String(need);
+    $('overNeed').dataset.on = need ? '1' : '0';
+    $('overWork').textContent = String((data.agents || []).filter((a) => a.status === 'working').length);
+    $('overRun').textContent = String((data.projects || []).reduce((n, p) => n + (p.running || 0), 0));
     const u = data.usage;
-    $('usage').textContent = u ? `Claude usage: ${u.fiveHour ?? '?'}% of the 5-hour window, ${u.sevenDay ?? '?'}% of the week.` : '';
+    const meter = (name, pct) => {
+      const known = Number.isFinite(pct);
+      const bar = h('i'); bar.style.width = `${known ? Math.max(0, Math.min(100, pct)) : 0}%`;
+      return h('div', {}, h('div', { class: 'use__l' }, name, h('span', { class: 'mono', text: known ? `${pct}%` : 'unknown' })),
+        h('div', { class: 'use__b', 'data-near': known && pct >= 80 ? '1' : '0' }, bar));
+    };
+    $('usage').replaceChildren(...(u ? [meter('Claude, 5 hours', u.fiveHour), meter('Claude, week', u.sevenDay)] : []));
   }
 
   function renderNudge(data) {
@@ -528,7 +572,7 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
         show('alert', false);
       }
       relayNow = data.now;
-      renderWarnings(data); renderItems(data); renderNotices(data); renderSessions(data); renderNudge(data);
+      renderWarnings(data); renderOverview(data); renderItems(data); renderNotices(data); renderSessions(data); renderNudge(data);
       renderProjects(data); renderMute(data); renderRecent(data);
       rendered = true;
       view('mainView');

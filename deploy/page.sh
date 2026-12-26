@@ -18,7 +18,7 @@ esac
 
 here="$(cd "$(dirname "$0")" && pwd)"
 web="${FRONTDESK_WEB_DIR:-$here/../relay/web}"
-for f in index.html app.js seal.js system.css; do
+for f in index.html app.js seal.js system.css icon.png; do
   [ -f "$web/$f" ] || { echo "page.sh: $web/$f is missing" >&2; exit 1; }
 done
 grep -q '__RELAY_ORIGIN__' "$web/index.html" || { echo "page.sh: index.html has no __RELAY_ORIGIN__ placeholder" >&2; exit 1; }
@@ -34,16 +34,16 @@ fi
 # The build id. A static host may let the phone keep a file for a year, so a fix would never
 # arrive: each build gets new addresses for its files, and the page compares its own id with the
 # one in settings.json, which it always asks the host for.
-for p in 'index.html:<meta name="build" content="">' 'index.html:href="system.css"' 'index.html:src="app.js"' "app.js:'./seal.js'"; do
+for p in 'index.html:<meta name="build" content="">' 'index.html:href="system.css"' 'index.html:src="app.js"' 'index.html:href="icon.png"' "app.js:'./seal.js'"; do
   [ "$(grep -cF -- "${p#*:}" "$web/${p%%:*}")" = 1 ] || { echo "page.sh: ${p%%:*} has no single place for the build id: ${p#*:}" >&2; exit 1; }
 done
-id="$( { (cd "$web" && shasum -a 256 index.html app.js seal.js system.css); echo "$addr"; } | shasum -a 256 | cut -c1-12)"
+id="$( { (cd "$web" && shasum -a 256 index.html app.js seal.js system.css icon.png); echo "$addr"; } | shasum -a 256 | cut -c1-12)"
 
 mkdir -p "$out"
-for f in seal.js system.css; do cp "$web/$f" "$out/$f"; done
+for f in seal.js system.css icon.png; do cp "$web/$f" "$out/$f"; done
 sed "s|'./seal.js'|'./seal.js?v=$id'|" "$web/app.js" > "$out/app.js"
 sed -e "s|__RELAY_ORIGIN__|$addr|g" -e "s|<meta name=\"build\" content=\"\">|<meta name=\"build\" content=\"$id\">|" \
-  -e "s|href=\"system.css\"|href=\"system.css?v=$id\"|" -e "s|src=\"app.js\"|src=\"app.js?v=$id\"|" "$web/index.html" > "$out/index.html"
+  -e "s|href=\"system.css\"|href=\"system.css?v=$id\"|" -e "s|src=\"app.js\"|src=\"app.js?v=$id\"|" -e "s|href=\"icon.png\"|href=\"icon.png?v=$id\"|" "$web/index.html" > "$out/index.html"
 if grep -q '__RELAY_ORIGIN__' "$out/index.html"; then echo "page.sh: a placeholder is left in index.html" >&2; exit 1; fi
 printf '{"relay":"%s","build":"%s"}\n' "$addr" "$id" > "$out/settings.json"
 echo "page.sh: wrote $out (relay $addr). Upload that folder to the static host."

@@ -4,7 +4,8 @@
 // snapshots and opens the page's answers. Needs Playwright from ~/mydevelopment/skills.
 //
 //   node scripts/ui-check.mjs [screenshot folder, default shots/]
-// UI_ONLY=builds runs only the checks of the built page, in a few seconds.
+// UI_ONLY=builds runs only the checks of the built page, in a few seconds. UI_ONLY=shots stops after
+// the first pictures, and UI_THEME=dark takes them on a phone in dark mode.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -35,11 +36,11 @@ let clock = Date.now();
 const pageServer = http.createServer((req, res) => {
   const name = new URL(req.url, 'http://page').pathname;
   pageLog.push(name);
-  const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/seal.js': 'seal.js', '/system.css': 'system.css' };
-  const types = { 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'seal.js': 'text/javascript; charset=utf-8', 'system.css': 'text/css; charset=utf-8' };
+  const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/seal.js': 'seal.js', '/system.css': 'system.css', '/icon.png': 'icon.png' };
+  const types = { 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'seal.js': 'text/javascript; charset=utf-8', 'system.css': 'text/css; charset=utf-8', 'icon.png': 'image/png' };
   if (name === '/settings.json') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ relay: B })); }
   if (!files[name]) { res.writeHead(404); return res.end('not found'); }
-  let body = fs.readFileSync(path.join(ROOT, 'relay/web', files[name]), 'utf8');
+  let body = fs.readFileSync(path.join(ROOT, 'relay/web', files[name]), files[name] === 'icon.png' ? null : 'utf8');
   if (files[name] === 'index.html') body = body.replaceAll('__RELAY_ORIGIN__', new URL(B).origin);
   res.writeHead(200, { 'content-type': types[files[name]], 'cache-control': 'no-store' });
   res.end(body);
@@ -141,7 +142,7 @@ const SNAP = {
 };
 
 const browser = await webkit.launch();
-const ctx = await browser.newContext({ ...devices['iPhone 14'] });
+const ctx = await browser.newContext({ ...devices['iPhone 14'], colorScheme: process.env.UI_THEME === 'dark' ? 'dark' : 'light' });
 const page = await ctx.newPage();
 const errors = [];
 const answers = []; // the bodies the page posted, as they left it
@@ -360,6 +361,8 @@ try {
     stayedUntapped && stayedTapped && await visible(page, '#mainView') && !(await visible(page, '#lettersView')), `untapped=${stayedUntapped} tapped=${stayedTapped}`);
   await page.waitForSelector('#item-d1', { timeout: 9000 }).catch(() => {});
   await page.screenshot({ path: path.join(OUT, '02-main.png'), fullPage: true });
+  await page.screenshot({ path: path.join(OUT, '02-first.png') });
+  if (process.env.UI_ONLY === 'shots') throw Object.assign(new Error('only the first pictures were asked for'), { only: true });
   check('a sealed snapshot opens, and every earlier check passes on it', !!(await page.$('#item-d1')) && !(await visible(page, '#alert')), await text(page, '#alertText'));
   const held0 = await kept(page);
   const exportable = await page.evaluate(() => new Promise((resolve) => {
@@ -420,7 +423,8 @@ try {
   const sessions = await page.$$eval('#sessions .row', (rs) => rs.map((r) => [...r.querySelectorAll('.state')].map((s) => s.textContent.trim())));
   check('Sessions lists each agent with one status word', sessions.length === 4 && sessions.every((s) => s.length === 1 && /^(Idle|Working|Done|Blocked)$/.test(s[0])), JSON.stringify(sessions));
   check('Projects lists each project', (await page.$$('#projects .row')).length === 5);
-  check('usage shows', /46%/.test(await page.textContent('#projectsSect')));
+  check('usage shows', /46%/.test(await page.textContent('#usage')) && /12%/.test(await page.textContent('#usage')));
+  check('the first look counts what needs you, what works and what runs', JSON.stringify(await page.$$eval('.over__n', (ns) => ns.map((n) => n.textContent))) === JSON.stringify(['4', '1', '2']), JSON.stringify(await page.$$eval('.over__n', (ns) => ns.map((n) => n.textContent))));
   check('branches waiting to be merged are listed', /Add the export button/.test(await page.textContent('#waiting').catch(() => '')) && /merged at the Mac/.test(await page.textContent('#waiting').catch(() => '')));
   check('a finished bead is a notice', (await page.$('#notices #item-f1')) !== null);
 
