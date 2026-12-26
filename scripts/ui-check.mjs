@@ -4,9 +4,11 @@
 // snapshots and opens the page's answers. Needs Playwright from ~/mydevelopment/skills.
 //
 //   node scripts/ui-check.mjs [screenshot folder, default shots/]
+// UI_ONLY=builds runs only the checks of the built page, in a few seconds.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -193,7 +195,58 @@ const tapPair = async (pg) => {
 };
 const buttons = (sel) => page.$$eval(`${sel} button`, (bs) => bs.map((b) => b.textContent.trim()));
 
+// The built page, as page.sh writes it, on a host that lets the phone keep every file for a year.
+async function builds() {
+  const make = (name, change) => {
+    const web = path.join(temp, name + '-web'), out = path.join(temp, name);
+    fs.cpSync(path.join(ROOT, 'relay/web'), web, { recursive: true });
+    if (change) fs.appendFileSync(path.join(web, 'app.js'), change);
+    execFileSync('bash', [path.join(ROOT, 'deploy/page.sh'), B, out], { env: { ...process.env, FRONTDESK_WEB_DIR: web } });
+    return { out, id: JSON.parse(fs.readFileSync(path.join(out, 'settings.json'), 'utf8')).build };
+  };
+  const one = make('build-one'), two = make('build-two', '\n// a fix\n');
+  let now = one, page = null; // page: a folder whose index.html is served whatever "now" is
+  const log = [];
+  const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
+  const host = http.createServer((req, res) => {
+    log.push(req.url);
+    const name = new URL(req.url, 'http://h').pathname.slice(1) || 'index.html';
+    const file = path.join(name === 'index.html' && page ? page.out : now.out, name);
+    if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': types[path.extname(file)], 'cache-control': 'public, max-age=31536000' });
+    res.end(fs.readFileSync(file));
+  });
+  await new Promise((r) => host.listen(0, '127.0.0.1', r));
+  const H = `http://127.0.0.1:${host.address().port}/`;
+  const running = (pg) => pg.$eval('meta[name="build"]', (m) => m.content).catch(() => '');
+  const pages = () => log.filter((u) => u === '/').length;
+  const c = await browser.newContext({ ...devices['iPhone 14'] });
+  const pg = await c.newPage(); watch(pg);
+  await pg.goto(H); await pg.waitForSelector('#pairView:not([hidden])', { timeout: 8000 }).catch(() => {});
+  const before = await running(pg), loads = pages();
+  check('a page that is up to date loads once', before === one.id && loads === 1, `build=${before} loads=${loads}`);
+  // A new build is uploaded, and the phone still has the old files.
+  now = two;
+  await pg.goto('about:blank'); await pg.goto(H + '#item=test');
+  const moved = await until(async () => (await running(pg)) === two.id && await visible(pg, '#pairView'), 6000);
+  check('a page the phone kept from an older build replaces itself and keeps its link', !!moved && log.includes(`/app.js?v=${two.id}`) && log.includes(`/seal.js?v=${two.id}`) && pg.url() === H + '#item=test',
+    `build=${await running(pg)} want=${two.id} url=${pg.url()}`);
+  await c.close();
+  // The host still hands out the old page: it is tried once, then the page works on and says so.
+  page = one; log.length = 0;
+  const d = await browser.newContext({ ...devices['iPhone 14'] });
+  const old = await d.newPage(); watch(old);
+  await old.goto(H); await old.waitForSelector('#oldPage:not([hidden])', { timeout: 6000 }).catch(() => {});
+  await old.waitForTimeout(1000);
+  check('an old page that cannot replace itself tries once, says so, and still works',
+    pages() >= 2 && pages() <= 3 && await visible(old, '#oldPage') && await visible(old, '#pairView'), `loads=${pages()} said=${await text(old, '#oldPage')}`);
+  await d.close(); host.close(); host.closeAllConnections?.();
+  asked.delete(new URL(H).origin); // this host is the page's own, for these checks only
+}
+
 try {
+  await builds();
+  if (process.env.UI_ONLY === 'builds') throw Object.assign(new Error('only the build checks were asked for'), { only: true });
   // No pairing on this phone and no pairing link: nothing to pair with here.
   {
     const x = await phone(P);
@@ -670,7 +723,8 @@ try {
 
   check('no page errors', errors.filter((e) => !/Failed to load resource|aborted|cancelled|access control/i.test(e)).length === 0, errors.join(' | ').slice(0, 300));
 } catch (e) {
-  check('the check ran to the end', false, e.message.slice(0, 300));
+  if (e.only) console.log(e.message);
+  else check('the check ran to the end', false, e.message.slice(0, 300));
 } finally {
   await browser.close();
   await relay.close();

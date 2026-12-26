@@ -108,8 +108,9 @@ test('every service has a cap on its log size', () => {
 function pageFixture() {
   const web = mkdtempSync(join(tmpdir(), 'fd-web-'));
   writeFileSync(join(web, 'index.html'),
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; connect-src \'self\' __RELAY_ORIGIN__; img-src __RELAY_ORIGIN__">\n<script src="app.js"></script>\n');
-  for (const f of ['app.js', 'seal.js', 'system.css']) writeFileSync(join(web, f), '// ' + f + '\n');
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; connect-src \'self\' __RELAY_ORIGIN__; img-src __RELAY_ORIGIN__">\n<meta name="build" content="">\n<link rel="stylesheet" href="system.css">\n<script type="module" src="app.js"></script>\n');
+  for (const f of ['seal.js', 'system.css']) writeFileSync(join(web, f), '// ' + f + '\n');
+  writeFileSync(join(web, 'app.js'), "import { seal } from './seal.js';\n");
   return web;
 }
 const runPage = (args, web) => sh(['deploy/page.sh', ...args], { env: { ...process.env, FRONTDESK_WEB_DIR: web } });
@@ -119,7 +120,9 @@ test("page.sh writes the page's files and a settings.json that names the relay",
   const r = runPage(['https://relay.example.com', out], web);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(readdirSync(out).sort(), ['app.js', 'index.html', 'seal.js', 'settings.json', 'system.css']);
-  assert.deepEqual(JSON.parse(readFileSync(join(out, 'settings.json'), 'utf8')), { relay: 'https://relay.example.com' });
+  const { build, ...rest } = JSON.parse(readFileSync(join(out, 'settings.json'), 'utf8'));
+  assert.deepEqual(rest, { relay: 'https://relay.example.com' });
+  assert.match(build, /^[0-9a-f]{12}$/);
   // a missing file stops it, and the placeholder must be found
   const gone = pageFixture(); execFileSync('rm', [join(gone, 'seal.js')]);
   const out2 = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'p');
@@ -131,6 +134,36 @@ test("page.sh writes the page's files and a settings.json that names the relay",
   assert.notEqual(r3.status, 0); assert.match(r3.stderr, /__RELAY_ORIGIN__/);
 });
 
+test('page.sh gives every build an id: in the page, in the address of each of its files, and in settings.json', () => {
+  const build = (web, relay = 'https://relay.example.com') => {
+    const out = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'p'), r = runPage([relay, out], web);
+    assert.equal(r.status, 0, r.stderr);
+    const id = JSON.parse(readFileSync(join(out, 'settings.json'), 'utf8')).build;
+    const html = readFileSync(join(out, 'index.html'), 'utf8');
+    assert.ok(html.includes(`<meta name="build" content="${id}">`), html);
+    assert.ok(html.includes(`href="system.css?v=${id}"`) && html.includes(`src="app.js?v=${id}"`), html);
+    assert.ok(readFileSync(join(out, 'app.js'), 'utf8').includes(`from './seal.js?v=${id}'`));
+    return id;
+  };
+  const web = pageFixture(), first = build(web);
+  assert.equal(build(web), first, 'the same files give the same id');
+  assert.notEqual(build(web, 'https://other.example.com'), first, 'another relay is another build');
+  for (const f of ['index.html', 'app.js', 'seal.js', 'system.css']) {
+    const w = pageFixture(); writeFileSync(join(w, f), readFileSync(join(w, f), 'utf8') + '\n');
+    assert.notEqual(build(w), first, f + ' changed and the id did not');
+  }
+  // The real page has every place the id goes.
+  build(join(root, 'relay', 'web'));
+  // A page without one of them is refused: a file the phone kept would then never be replaced.
+  for (const [f, a] of [['index.html', '<meta name="build" content="">'], ['index.html', 'href="system.css"'], ['index.html', 'src="app.js"'], ['app.js', "'./seal.js'"]]) {
+    const w = pageFixture(), out = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'p');
+    writeFileSync(join(w, f), readFileSync(join(w, f), 'utf8').replace(a, ''));
+    const r = runPage(['https://relay.example.com', out], w);
+    assert.notEqual(r.status, 0, a); assert.match(r.stderr, /build id/, a);
+    assert.ok(!existsSync(out), 'nothing written after a refusal');
+  }
+});
+
 test("page.sh puts the relay's address into the page's Content-Security-Policy", () => {
   const web = pageFixture(), out = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'page');
   const r = runPage(['https://relay.example.com/', out], web);
@@ -139,7 +172,7 @@ test("page.sh puts the relay's address into the page's Content-Security-Policy",
   assert.doesNotMatch(html, /__RELAY_ORIGIN__/);
   assert.equal(html.split('https://relay.example.com').length - 1, 2, 'every occurrence replaced');
   assert.doesNotMatch(html, /relay\.example\.com\//, 'a trailing slash is dropped');
-  assert.deepEqual(JSON.parse(readFileSync(join(out, 'settings.json'), 'utf8')), { relay: 'https://relay.example.com' });
+  assert.equal(JSON.parse(readFileSync(join(out, 'settings.json'), 'utf8')).relay, 'https://relay.example.com');
 });
 
 // Runs the config step of deploy.sh (sourced, so main does not run) on a temp file.
@@ -422,8 +455,9 @@ function pageRepo() {
   const dir = mkdtempSync(join(tmpdir(), 'fd-pagerepo-'));
   mkdirSync(join(dir, 'deploy')); mkdirSync(join(dir, 'relay', 'web'), { recursive: true });
   writeFileSync(join(dir, 'deploy', 'page.sh'), read('deploy/page.sh'), { mode: 0o755 });
-  writeFileSync(join(dir, 'relay', 'web', 'index.html'), '<meta http-equiv="Content-Security-Policy" content="connect-src \'self\' __RELAY_ORIGIN__">\n');
-  for (const f of ['app.js', 'seal.js', 'system.css']) writeFileSync(join(dir, 'relay', 'web', f), '// ' + f + '\n');
+  writeFileSync(join(dir, 'relay', 'web', 'index.html'), '<meta http-equiv="Content-Security-Policy" content="connect-src \'self\' __RELAY_ORIGIN__">\n<meta name="build" content="">\n<link rel="stylesheet" href="system.css">\n<script type="module" src="app.js"></script>\n');
+  writeFileSync(join(dir, 'relay', 'web', 'app.js'), "import { seal } from './seal.js';\n");
+  for (const f of ['seal.js', 'system.css']) writeFileSync(join(dir, 'relay', 'web', f), '// ' + f + '\n');
   const git = (...a) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
   git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'the page');
   const env = { ...process.env }; delete env.FRONTDESK_WEB_DIR;

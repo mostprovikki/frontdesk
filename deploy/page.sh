@@ -31,10 +31,20 @@ if [ -z "${FRONTDESK_WEB_DIR:-}" ]; then
   [ -z "$dirty" ] || { echo "page.sh: these files differ from the commit. Commit or restore them first:" >&2; echo "$dirty" >&2; exit 1; }
 fi
 
+# The build id. A static host may let the phone keep a file for a year, so a fix would never
+# arrive: each build gets new addresses for its files, and the page compares its own id with the
+# one in settings.json, which it always asks the host for.
+for p in 'index.html:<meta name="build" content="">' 'index.html:href="system.css"' 'index.html:src="app.js"' "app.js:'./seal.js'"; do
+  [ "$(grep -cF -- "${p#*:}" "$web/${p%%:*}")" = 1 ] || { echo "page.sh: ${p%%:*} has no single place for the build id: ${p#*:}" >&2; exit 1; }
+done
+id="$( { (cd "$web" && shasum -a 256 index.html app.js seal.js system.css); echo "$addr"; } | shasum -a 256 | cut -c1-12)"
+
 mkdir -p "$out"
-for f in app.js seal.js system.css; do cp "$web/$f" "$out/$f"; done
-sed "s|__RELAY_ORIGIN__|$addr|g" "$web/index.html" > "$out/index.html"
+for f in seal.js system.css; do cp "$web/$f" "$out/$f"; done
+sed "s|'./seal.js'|'./seal.js?v=$id'|" "$web/app.js" > "$out/app.js"
+sed -e "s|__RELAY_ORIGIN__|$addr|g" -e "s|<meta name=\"build\" content=\"\">|<meta name=\"build\" content=\"$id\">|" \
+  -e "s|href=\"system.css\"|href=\"system.css?v=$id\"|" -e "s|src=\"app.js\"|src=\"app.js?v=$id\"|" "$web/index.html" > "$out/index.html"
 if grep -q '__RELAY_ORIGIN__' "$out/index.html"; then echo "page.sh: a placeholder is left in index.html" >&2; exit 1; fi
-printf '{"relay":"%s"}\n' "$addr" > "$out/settings.json"
+printf '{"relay":"%s","build":"%s"}\n' "$addr" "$id" > "$out/settings.json"
 echo "page.sh: wrote $out (relay $addr). Upload that folder to the static host."
 echo "Use a host name used by nothing else: any other page on the same host name could use this phone's keys."

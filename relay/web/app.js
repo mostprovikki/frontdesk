@@ -645,16 +645,28 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
       refresh();
     });
   };
+  // The host may let the phone keep this page for a year. The build in settings.json is always read
+  // anew: another one there means this copy is old. It is replaced once; true: the new one loads.
+  const older = async (build) => {
+    const mine = document.querySelector('meta[name="build"]').content;
+    if (!mine || !build || mine === build) return false;
+    if (sessionStorage.getItem('frontdeskBuild') === build) { show('oldPage', true); return false; }
+    sessionStorage.setItem('frontdeskBuild', build);
+    await fetch(location.pathname, { cache: 'reload' }).catch(() => {});
+    location.reload();
+    return true;
+  };
   // A page that cannot work says why, and calls nothing more.
   const cannot = (text) => { view('loadView'); conn('bad', 'Not set up'); $('pairBtn').disabled = true; banner(text); };
   if (!globalThis.crypto?.subtle) { cannot('This address cannot be used: sealing needs https.'); return; }
   // The relay is not this page's own origin: its address comes from settings.json beside the page.
   fetch('settings.json', { cache: 'no-store' })
     .then((res) => { if (!res.ok) throw new Error('settings.json answered ' + res.status); return res.json(); })
-    .then((settings) => {
+    .then(async (settings) => {
       if (!settings || typeof settings.relay !== 'string' || !/^https?:\/\/[^\s/]+\/?$/.test(settings.relay)) throw new Error('settings.json has no relay address');
       relay = settings.relay.replace(/\/+$/, '');
       $('origin').textContent = relay;
+      if (await older(settings.build)) return;
       return start().catch(() => cannot('This phone\'s storage cannot be opened, so it cannot keep its keys.'));
     })
     .catch(() => cannot('This page cannot read settings.json, so it does not know where the relay is.'));
