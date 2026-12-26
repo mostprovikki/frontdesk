@@ -238,18 +238,20 @@ export function createBroker({
       }
     }
     // A mute has ended: what it silenced gets one push; a low item goes to the digest instead.
+    // That push, and "more items" below, stand for normal and urgent items only, so a Focus lets
+    // them through as it would the items' own pushes.
     if (!(mute.until > now())) {
       const silenced = items.listOpen().filter((i) => pushState.get(i.id) === 'silent');
       for (const i of silenced) if ((i.cls || classify(i, policy)) === 'low') setPush(i.id, 'digest');
       const waited = silenced.filter((i) => pushState.get(i.id) === 'silent');
-      if (waited.length && canPush() && await send({ ...pushText({ id: 'waited' }), ...link() })) {
+      if (waited.length && canPush() && await send({ ...pushText({ id: 'waited' }), level: 'timeSensitive', ...link() })) {
         for (const i of waited) setPush(i.id, 'pushed');
       }
     }
     // Over the hourly limit: one "more items" push in an hour covers what was collapsed.
     const collapsed = items.listOpen().filter((i) => pushState.get(i.id) === 'collapsed');
     if (collapsed.length && now() - moreSentAt >= HOUR && !(mute.until > now()) && canPush()) {
-      if (await send({ ...pushText({ id: 'more' }), ...link() })) {
+      if (await send({ ...pushText({ id: 'more' }), level: 'timeSensitive', ...link() })) {
         moreSentAt = now();
         for (const i of collapsed) setPush(i.id, 'pushed');
       }

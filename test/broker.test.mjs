@@ -413,6 +413,7 @@ test('the 13th push in an hour is one "more items" push', async (t) => {
   assert.equal(openItems(s).length, 1, 'each agent replaced the last in this test, one is open');
   assert.equal(s.pushes.length, 13);
   assert.equal(s.pushes[12].body, 'Test more');
+  assert.equal(s.pushes[12].level, 'timeSensitive');
   assert.notEqual(s.pushes[11].body, 'Test more');
   // An hour later the 14th item, still open and never pushed, gets its "more items" push.
   await s.at(3600_000, 'minute');
@@ -659,6 +660,7 @@ test('when a mute ends, what waited during it gets one push', async (t) => {
   await s.at(3000_000, 'minute');
   assert.equal(s.pushes.length, 1, 'one push when the mute ends');
   assert.equal(s.pushes[0].body, 'Test waited');
+  assert.equal(s.pushes[0].level, 'timeSensitive', 'a Focus does not hide it: only what would push on its own waits for it');
   await s.at(60_000, 'minute'); await s.at(5000);
   assert.equal(s.pushes.length, 1, 'and only one');
 });
