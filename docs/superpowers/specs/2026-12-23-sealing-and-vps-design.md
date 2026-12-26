@@ -385,6 +385,17 @@ would stop nothing that a thief of the key could not also read from the snapshot
 
 ## 11. Notes (UNVERIFIED)
 
+**The phone probe, 2026-12-26** (the owner's iPhone, iOS 18.7, the real page host):
+
+- The browser's crypto works over https, a private key cannot be copied out, and seal and open work.
+- Safari kept the key between two visits. For the Home Screen page that is still to be seen.
+- The Home Screen page reports itself as one, and its storage is apart from Safari's, both ways. So
+  "add first, then pair" is right, and the state with no pairing from a link stays.
+- A tapped link opens the phone's **default browser** (here not Safari), never the Home Screen page.
+  A push's link will do the same: that page has no keys and says to open Frontdesk from the Home
+  Screen. A push that opens the Home Screen page itself needs web push.
+- bark-server under a URL prefix works with the app, and pushes arrive (2026-12-26).
+
 - The probe ran in Playwright's WebKit, not on the iPhone. Real Safari may differ; the sitting shows it.
 - On iOS a Home Screen page may keep its storage apart from Safari. If so, a phone paired in
   Safari must pair again after "Add to Home Screen". The sheet says: add first, then pair.

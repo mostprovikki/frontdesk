@@ -78,7 +78,7 @@ the line: test."
 | 3 | The marker | Send the test session the write prompt, with a word of your own in the file name, such as `marker-plum-7731.txt`. Wait for its card. Then run `deploy/check.sh <ssh host> <relay name> marker-plum-7731`. | Three lines, each starting with `ok`. | |
 | 4 | Push when locked | Lock the phone. Send the test session the write prompt. | A push shows within 30 s, from your own push server. It says only "Test" and an id. | |
 | 5 | Push under a Focus | Turn on a Focus that does not allow Bark. Repeat check 4 with phone-test-2.txt. | The push still shows, marked Time Sensitive. | |
-| 6 | Tap opens the item | Tap the push from check 4 or 5. Write down what opened: Frontdesk from the Home Screen, or Safari. | The Home Screen page opens with the dialog's card outlined. Or Safari opens a page that offers no pairing and says to open Frontdesk from the Home Screen. It never asks for a second pairing. | |
+| 6 | Tap opens the item | Tap the push from check 4 or 5. Then open Frontdesk from the Home Screen. | Your default browser opens a page that offers no pairing and says to open Frontdesk from the Home Screen (the probe of 2026-12-26 showed that a link never opens the Home Screen page). There the dialog's card waits. It never asks for a second pairing. | |
 | 7 | Allow on a real session | On the dialog card, tap Allow. | The session creates the file. The card moves to Answered as "Allowed from the phone". | |
 | 8 | Deny on a real session | Make a new dialog, then tap Deny. | The file is not created. The session reports the refusal. | |
 | 9 | A typed reply | Under Nudge, pick the idle test session, type "Say hello", and tap Send the reply. | The session gets the text as a prompt and answers. | |

@@ -46,7 +46,7 @@ Answered by the owner on 2026-12-23, on the night-1 page and the page that expla
 | D6 | The shape of the commits on `main` | One commit for this plan, as before; the task commits stay on the branch until then | As assumed (no objection) |
 | D7 | Which static host serves the page | The owner names it. It must give the page a host name used by nothing else: any other page on the same host name could use the phone's keys (review of 2026-12-24) | open |
 | D8 | The two host names on the VPS | The owner names them, or allows names that embed the server's address | open |
-| D9 | What a push tap opens | The push keeps its link; a page with no keys offers no pairing and says to open Frontdesk from the Home Screen. Decided again after Task 0 | Built as assumed. On 2026-12-24 the owner chose to build Task 6 before the phone probe; the probe's answer may still drop that state |
+| D9 | What a push tap opens | The push keeps its link; a page with no keys offers no pairing and says to open Frontdesk from the Home Screen. Decided again after Task 0 | Built as assumed. On 2026-12-24 the owner chose to build Task 6 before the phone probe; the probe's answer may still drop that state. Probe of 2026-12-26: a link opens the default browser, whose storage is apart, so the state stays |
 
 ## Builder's calls (design section 7, and the review of 2026-12-23)
 
