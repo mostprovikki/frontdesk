@@ -57,16 +57,17 @@ test('every font size of the page is on the closed list of ui-check.mjs', () => 
 
 const TEXT = ['--ink', '--ink-2', '--ink-3', '--info', '--info-ink', '--bad', '--warn', '--warn-ink', '--ok', '--muted'];
 const UNDER = ['--page', '--surface', '--surface-2', '--surface-3'];
-// Two pairs were under 4.5 before the restyle (4.46 and 4.34). They are let through by their values, so
-// a new colour is held to the rule. Remove this list when the Morning colours are in.
-const BEFORE = ['light --ok #25803D on --surface-3 #F1F3F5', 'light --muted #68737F on --surface-3 #F1F3F5'];
-const themes = () => {
+const blocks = () => {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const block = (selector) => Object.fromEntries([...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .filter((m) => m[1].trim() === selector)
     .flatMap((m) => [...m[2].matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)].map((t) => [t[1], t[2].trim()])));
   const light = block(':root'), dark = block('[data-theme="dark"]');
   for (const t of [...UNDER, '--ink']) assert.ok(light[t] && dark[t], `${t} is set in both themes`);
+  return { light, dark };
+};
+const themes = () => {
+  const { light, dark } = blocks();
   return { light, dark: { ...light, ...dark } };
 };
 const luminance = (hex) => {
@@ -86,8 +87,49 @@ test('every text token has a contrast of 4.5 or more on the page and its surface
     for (const t of TEXT) for (const u of UNDER) {
       const got = contrast(tokens[t], tokens[u]);
       const pair = `${theme} ${t} ${tokens[t]} on ${u} ${tokens[u]}`;
-      if (got < 4.5 && !BEFORE.includes(pair)) low.push(`${pair}: ${got.toFixed(2)}`);
+      if (got < 4.5) low.push(`${pair}: ${got.toFixed(2)}`);
     }
   }
   assert.deepEqual(low, []);
+});
+
+// Part 1 of phone.css in the LaunchBox v3 design, copied: the other repo is not there on another machine.
+const MORNING = {
+  light: {
+    '--page': '#FFF3E6', '--surface': '#FFFFFF', '--surface-2': '#FFF9F2', '--surface-3': '#FBE7D1',
+    '--ink': '#1D2740', '--ink-2': '#56607A', '--ink-3': '#56607A',
+    '--line': '#F0DFCC', '--line-2': '#F6EADB', '--line-strong': '#CFC7C0', '--control-edge': '#A29FA4', '--line-dash': '#CFC7C0',
+    '--info': '#2447B5', '--info-ink': '#1D3A97', '--info-wash': '#E9F2FA', '--info-edge': '#B9C8E6', '--info-ring': 'rgba(36,71,181,.30)',
+    '--bad': '#B3263A', '--bad-wash': '#FDEBDD', '--bad-edge': '#E0A79F',
+    '--warn': '#8A5200', '--warn-ink': '#8A5200', '--warn-wash': '#FDEFD3', '--warn-fill': '#8A5200', '--warn-edge': '#E6C489',
+    '--ok': '#1C6B45', '--ok-wash': '#E4F1E6', '--ok-edge': '#A9CDB6',
+    '--muted': '#56607A', '--muted-wash': '#FBE7D1', '--muted-edge': '#56607A',
+    '--shadow-1': '0 10px 30px -14px rgba(120,72,20,.22),0 1px 2px rgba(120,72,20,.06)',
+    '--alert': '#FFDDAE', '--alert-ink': '#1D2740', '--sun': '#FFC861',
+    '--sky-0': '#16264A', '--sky-1': '#2F5480', '--sky-2': '#8FA9BE', '--sky-3': '#F5C893', '--sky-4': '#FFE2B0', '--sky-5': '#CBE4F4',
+  },
+  dark: {
+    '--page': '#131B2E', '--surface': '#1C263D', '--surface-2': '#243049', '--surface-3': '#2E3A56',
+    '--ink': '#FBF1E4', '--ink-2': '#B9BFCE', '--ink-3': '#B9BFCE',
+    '--line': '#33405C', '--line-2': '#2B3751', '--line-strong': '#52607E', '--control-edge': '#6C7894', '--line-dash': '#52607E',
+    '--info': '#9DB7FF', '--info-ink': '#B5C9FF', '--info-fill': '#9DB7FF', '--info-fill-hover': '#B5C9FF', '--on-fill': '#131B2E',
+    '--info-wash': '#2A3857', '--info-edge': '#52669B', '--info-ring': 'rgba(157,183,255,.38)',
+    '--bad': '#FF8E8E', '--bad-wash': '#45303A', '--bad-edge': '#8B4C57',
+    '--warn': '#F5BE6B', '--warn-ink': '#F5BE6B', '--warn-wash': '#43382F', '--warn-fill': '#F5BE6B', '--warn-edge': '#7E6440',
+    '--ok': '#74D6A0', '--ok-wash': '#22403F', '--ok-edge': '#3F6F62',
+    '--muted': '#B9BFCE', '--muted-wash': '#2E3A56', '--muted-edge': '#B9BFCE',
+    '--shadow-1': '0 14px 34px -16px rgba(0,0,0,.6)',
+    '--alert': '#4A3A2C', '--alert-ink': '#FBF1E4', '--sun': '#FFD27A',
+    '--sky-0': '#162444', '--sky-1': '#2A4871', '--sky-2': '#718A9F', '--sky-3': '#BFA17B', '--sky-4': '#C7B391', '--sky-5': '#9FB4C4',
+  },
+};
+
+test('the page tokens are the Morning values', () => {
+  // Each block by itself: a token that dark only gets from light does not count.
+  const own = blocks();
+  const plain = (v) => v?.replace(/\s*,\s*/g, ',');
+  for (const [theme, want] of Object.entries(MORNING)) {
+    const got = Object.fromEntries(Object.keys(want).map((name) => [name, plain(own[theme][name])]));
+    assert.deepEqual(got, want, theme);
+  }
 });

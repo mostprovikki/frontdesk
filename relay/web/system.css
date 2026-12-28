@@ -11,37 +11,51 @@
 
 :root {
   /* --- Surfaces: four barely-distinguishable steps -------------------- */
-  --page:      #F6F7F9;
+  /* The Morning colours, the same as LaunchBox v3: warm paper, navy ink, one blue for "act".
+     test/page-look.test.mjs holds the values. */
+  --page:      #FFF3E6;
   --surface:   #FFFFFF;
-  --surface-2: #FBFCFD;   /* insets, table headers, quiet panels */
-  --surface-3: #F1F3F5;   /* fills, hover, segmented-control track */
+  --surface-2: #FFF9F2;   /* insets, table headers, quiet panels */
+  --surface-3: #FBE7D1;   /* fills, hover, segmented-control track */
 
-  /* --- Ink: three steps, and that is enough ------------------------- */
-  --ink:   #2E3540;
-  --ink-2: #5F6975;
-  --ink-3: #666F7D;
+  /* --- Ink: two steps; --ink-3 keeps its name ----------------------- */
+  --ink:   #1D2740;
+  --ink-2: #56607A;
+  --ink-3: #56607A;
 
   /* --- Hairlines: structural vs internal ---------------------------- */
-  --line:   #E4E7EA;      /* card edges, section dividers */
-  --line-2: #EEF1F3;      /* row separators inside a card */
+  --line:   #F0DFCC;      /* card edges, section dividers */
+  --line-2: #F6EADB;      /* row separators inside a card */
 
   /* --- Semantic hues. One job each. Never reuse a slot. -------------- */
-  --info:      #2368C9;   /* actionable: links, primary buttons, in progress */
-  --info-ink:  #1B62BF;
-  --info-wash: #EDF4FE;
+  --info:      #2447B5;   /* actionable: links, primary buttons, in progress */
+  --info-ink:  #1D3A97;
+  --info-wash: #E9F2FA;
 
-  --bad:       #B62B22;   /* failure, danger, destructive */
-  --bad-wash:  #FCEDEB;
+  --bad:       #B3263A;   /* failure, danger, destructive */
+  --bad-wash:  #FDEBDD;
 
-  --warn:      #9A6217;   /* degree, needs attention */
-  --warn-wash: #FDF4E7;
-  --warn-fill: #C97A0A;   /* warn as a FILL (bars, dots, rails): brighter; 3.01:1 on --surface-3, 3.35:1 on white (non-text 3:1). Text keeps --warn (4.5:1). */
+  --warn:      #8A5200;   /* degree, needs attention */
+  --warn-wash: #FDEFD3;
+  --warn-fill: #8A5200;   /* warn as a FILL (bars, dots, rails) */
 
-  --ok:        #25803D;   /* healthy, passing, safe */
-  --ok-wash:   #EDF7F0;
+  --ok:        #1C6B45;   /* healthy, passing, safe */
+  --ok-wash:   #E4F1E6;
 
-  --muted:      #68737F;  /* indeterminate, unknown, not applicable */
-  --muted-wash: #F1F3F5;
+  --muted:      #56607A;  /* indeterminate, unknown, not applicable */
+  --muted-wash: #FBE7D1;
+
+  --alert:     #FFDDAE;   /* an alert bar: apricot, never red */
+  --alert-ink: #1D2740;
+
+  /* --- The sky of the hour, night to midday: look.js mixes these ----- */
+  --sun:   #FFC861;
+  --sky-0: #16264A;
+  --sky-1: #2F5480;
+  --sky-2: #8FA9BE;
+  --sky-3: #F5C893;
+  --sky-4: #FFE2B0;
+  --sky-5: #CBE4F4;
 
   /* Degree scale -- for severity/priority style ratings only. */
   --deg-4:     #8E1F19;   /* critical */
@@ -54,31 +68,30 @@
   --r:    6px;
   --r-lg: 10px;
 
-  --shadow-1: 0 1px 2px rgba(46, 53, 64, .05);                                  /* cards */
+  --shadow-1: 0 10px 30px -14px rgba(120, 72, 20, .22), 0 1px 2px rgba(120, 72, 20, .06); /* cards */
   --shadow-2: 0 4px 14px rgba(46, 53, 64, .09), 0 1px 3px rgba(46, 53, 64, .06); /* floating */
   --shadow-3: -14px 0 34px rgba(46, 53, 64, .12);                                /* drawer */
 
   /* --- Type --------------------------------------------------------- */
   --sans: ui-sans-serif, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  /* Named so the dark theme can override them -- values unchanged from the
-     literals they replaced (2026-09-26). */
-  --info-fill:       var(--info);      /* primary-button fill (white text) */
+  /* Named so the dark theme can override them. */
+  --info-fill:       var(--info);      /* primary-button fill (--on-fill text) */
   --info-fill-hover: var(--info-ink);
   --on-fill:     #FFFFFF;              /* text/glyph on a filled control */
-  --info-ring:   rgba(44, 123, 229, .28);
-  --info-edge:   #C6DCF3;
-  --bad-edge:    #EBC6C2;
+  --info-ring:   rgba(36, 71, 181, .30);
+  --info-edge:   #B9C8E6;
+  --bad-edge:    #E0A79F;
   --bad-stripe:  #E9B7B1;
   --bad-underline: rgba(182, 43, 34, .38);
-  --warn-edge:   #EEDDBE;
-  --warn-ink:    #7A4E10;
-  --ok-edge:     #C6E3D0;
+  --warn-edge:   #E6C489;
+  --warn-ink:    #8A5200;
+  --ok-edge:     #A9CDB6;
   --deg-2-edge:  #EADFBF;
-  --line-strong: #D6DAE0;              /* hovered control edge */
-  --line-dash:   #D6DBE0;              /* dashed empty-state edge */
-  --control-edge:#C4CBD3;              /* checkbox / radio at rest */
-  --muted-edge:  #B4BCC5;              /* the dashed "muted" state dot */
+  --line-strong: #CFC7C0;              /* hovered control edge */
+  --line-dash:   #CFC7C0;              /* dashed empty-state edge */
+  --control-edge:#A29FA4;              /* checkbox / radio at rest */
+  --muted-edge:  #56607A;            /* the dashed "muted" state dot */
   --rail-muted:  #CFD5DB;
   --dash:        #6B7683;              /* the em-dash for "no value" */
   --seg-none:    #DDE2E7;
@@ -95,61 +108,74 @@
 /* ================================================================ Dark theme =
    Opt-in: <html data-theme="dark">. Never follows prefers-color-scheme on its own --
    a mockup of a light product must not turn dark because the viewer's OS is.
-   Seeded from deja-view/public/style.css (system_migration-13mc, 2026-09-26);
-   same one-hue-one-job rules. Every text token measures >= 4.5:1 on all four
-   surfaces; white on every *-fill / deg-3 / deg-4 >= 4.7:1. */
+   The night version of the Morning colours; same one-hue-one-job rules. Every
+   text token measures >= 4.5:1 on all four surfaces. The fills are light here,
+   so --on-fill is dark: it does not suit --deg-3 / --deg-4 (the phone page has
+   no pills). */
 [data-theme="dark"] {
   color-scheme: dark;
-  --page:      #0E0E11;
-  --surface:   #16161A;
-  --surface-2: #1C1C21;
-  --surface-3: #232329;
+  --page:      #131B2E;
+  --surface:   #1C263D;
+  --surface-2: #243049;
+  --surface-3: #2E3A56;
 
-  --ink:   #EDEDF0;
-  --ink-2: #A3A3AC;
-  --ink-3: #8B8B94;
+  --ink:   #FBF1E4;
+  --ink-2: #B9BFCE;
+  --ink-3: #B9BFCE;
 
-  --line:   rgba(255, 255, 255, .10);
-  --line-2: rgba(255, 255, 255, .06);
+  --line:   #33405C;
+  --line-2: #2B3751;
 
-  --info:      #8B94E2;   /* links, in-progress -- text use */
-  --info-ink:  #A5ACEA;
-  --info-wash: rgba(94, 106, 210, .13);
-  --info-fill: #5561C9;   /* primary fill: white 5.3:1 */
-  --info-fill-hover: #4F5BC4;
+  --info:      #9DB7FF;   /* links, in-progress -- text use */
+  --info-ink:  #B5C9FF;
+  --info-wash: #2A3857;
+  --info-fill: #9DB7FF;   /* primary fill, with --on-fill text */
+  --info-fill-hover: #B5C9FF;
+  --on-fill:   #131B2E;
 
-  --bad:       #EF6B63;
-  --bad-wash:  rgba(229, 83, 75, .11);
-  --warn:      #D4A72C;
-  --warn-wash: rgba(212, 167, 44, .11);
-  --warn-fill: #D4A72C;   /* dark --warn is already bright enough as a fill */
-  --ok:        #3FB760;
-  --ok-wash:   rgba(38, 161, 72, .11);
-  --muted:      #8A93A0;  /* cooler than ink-3 on purpose: a different job */
-  --muted-wash: rgba(255, 255, 255, .06);
+  --bad:       #FF8E8E;
+  --bad-wash:  #45303A;
+  --warn:      #F5BE6B;
+  --warn-wash: #43382F;
+  --warn-fill: #F5BE6B;   /* dark --warn is already bright enough as a fill */
+  --ok:        #74D6A0;
+  --ok-wash:   #22403F;
+  --muted:      #B9BFCE;
+  --muted-wash: #2E3A56;
+
+  --alert:     #4A3A2C;
+  --alert-ink: #FBF1E4;
+
+  --sun:   #FFD27A;
+  --sky-0: #162444;
+  --sky-1: #2A4871;
+  --sky-2: #718A9F;
+  --sky-3: #BFA17B;
+  --sky-4: #C7B391;
+  --sky-5: #9FB4C4;
 
   --deg-4:     #B7423C;
   --deg-3:     #8A6D1F;
   --deg-2-bg:  rgba(212, 167, 44, .16);
   --deg-2-ink: #E2B84E;
 
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35);
+  --shadow-1: 0 14px 34px -16px rgba(0, 0, 0, .6);
   --shadow-2: 0 6px 18px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4);
   --shadow-3: -14px 0 34px rgba(0, 0, 0, .55);
 
-  --info-ring:   rgba(139, 148, 226, .30);
-  --info-edge:   rgba(139, 148, 226, .35);
-  --bad-edge:    rgba(239, 107, 99, .35);
+  --info-ring:   rgba(157, 183, 255, .38);
+  --info-edge:   #52669B;
+  --bad-edge:    #8B4C57;
   --bad-stripe:  rgba(239, 107, 99, .35);
   --bad-underline: rgba(239, 107, 99, .55);
-  --warn-edge:   rgba(212, 167, 44, .35);
-  --warn-ink:    #E2B84E;
-  --ok-edge:     rgba(63, 183, 96, .35);
+  --warn-edge:   #7E6440;
+  --warn-ink:    #F5BE6B;
+  --ok-edge:     #3F6F62;
   --deg-2-edge:  rgba(212, 167, 44, .30);
-  --line-strong: rgba(255, 255, 255, .20);
-  --line-dash:   rgba(255, 255, 255, .18);
-  --control-edge:rgba(255, 255, 255, .26);
-  --muted-edge:  rgba(255, 255, 255, .32);
+  --line-strong: #52607E;
+  --line-dash:   #52607E;
+  --control-edge:#6C7894;
+  --muted-edge:  #B9BFCE;
   --rail-muted:  rgba(255, 255, 255, .22);
   --dash:        #8B8B94;
   --seg-none:    #3A3A42;
