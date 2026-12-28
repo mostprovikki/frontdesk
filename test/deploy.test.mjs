@@ -109,8 +109,8 @@ function pageFixture() {
   const web = mkdtempSync(join(tmpdir(), 'fd-web-'));
   writeFileSync(join(web, 'index.html'),
     '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; connect-src \'self\' __RELAY_ORIGIN__; img-src __RELAY_ORIGIN__">\n<meta name="build" content="">\n<link rel="stylesheet" href="system.css">\n<link rel="apple-touch-icon" href="icon.png">\n<script type="module" src="app.js"></script>\n');
-  for (const f of ['seal.js', 'system.css', 'icon.png']) writeFileSync(join(web, f), '// ' + f + '\n');
-  writeFileSync(join(web, 'app.js'), "import { seal } from './seal.js';\n");
+  for (const f of ['seal.js', 'look.js', 'system.css', 'icon.png']) writeFileSync(join(web, f), '// ' + f + '\n');
+  writeFileSync(join(web, 'app.js'), "import { seal } from './seal.js';\nimport { headline } from './look.js';\n");
   return web;
 }
 const runPage = (args, web) => sh(['deploy/page.sh', ...args], { env: { ...process.env, FRONTDESK_WEB_DIR: web } });
@@ -119,16 +119,18 @@ test("page.sh writes the page's files and a settings.json that names the relay",
   const web = pageFixture(), out = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'page');
   const r = runPage(['https://relay.example.com', out], web);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(readdirSync(out).sort(), ['app.js', 'icon.png', 'index.html', 'seal.js', 'settings.json', 'system.css']);
+  assert.deepEqual(readdirSync(out).sort(), ['app.js', 'icon.png', 'index.html', 'look.js', 'seal.js', 'settings.json', 'system.css']);
   const { build, ...rest } = JSON.parse(readFileSync(join(out, 'settings.json'), 'utf8'));
   assert.deepEqual(rest, { relay: 'https://relay.example.com' });
   assert.match(build, /^[0-9a-f]{12}$/);
   // a missing file stops it, and the placeholder must be found
-  const gone = pageFixture(); execFileSync('rm', [join(gone, 'seal.js')]);
   const out2 = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'p');
-  const r2 = runPage(['https://relay.example.com', out2], gone);
-  assert.notEqual(r2.status, 0); assert.match(r2.stderr, /seal\.js/);
-  assert.ok(!existsSync(out2), 'nothing written after a refusal');
+  for (const f of ['seal.js', 'look.js']) {
+    const gone = pageFixture(); execFileSync('rm', [join(gone, f)]);
+    const r2 = runPage(['https://relay.example.com', out2], gone);
+    assert.notEqual(r2.status, 0); assert.ok(r2.stderr.includes(`${f} is missing`), r2.stderr);
+    assert.ok(!existsSync(out2), 'nothing written after a refusal');
+  }
   const bare = pageFixture(); writeFileSync(join(bare, 'index.html'), '<html></html>');
   const r3 = runPage(['https://relay.example.com', out2], bare);
   assert.notEqual(r3.status, 0); assert.match(r3.stderr, /__RELAY_ORIGIN__/);
@@ -142,13 +144,17 @@ test('page.sh gives every build an id: in the page, in the address of each of it
     const html = readFileSync(join(out, 'index.html'), 'utf8');
     assert.ok(html.includes(`<meta name="build" content="${id}">`), html);
     assert.ok(html.includes(`href="system.css?v=${id}"`) && html.includes(`src="app.js?v=${id}"`) && html.includes(`href="icon.png?v=${id}"`), html);
-    assert.ok(readFileSync(join(out, 'app.js'), 'utf8').includes(`from './seal.js?v=${id}'`));
+    const app = readFileSync(join(out, 'app.js'), 'utf8');
+    assert.ok(app.includes(`from './seal.js?v=${id}'`));
+    // The page may not load look.js yet; when it does, it asks for this build's copy.
+    if (readFileSync(join(web, 'app.js'), 'utf8').includes('look.js')) assert.ok(app.includes(`from './look.js?v=${id}'`), app);
+    assert.equal(readFileSync(join(out, 'look.js'), 'utf8'), readFileSync(join(web, 'look.js'), 'utf8'));
     return id;
   };
   const web = pageFixture(), first = build(web);
   assert.equal(build(web), first, 'the same files give the same id');
   assert.notEqual(build(web, 'https://other.example.com'), first, 'another relay is another build');
-  for (const f of ['index.html', 'app.js', 'seal.js', 'system.css', 'icon.png']) {
+  for (const f of ['index.html', 'app.js', 'seal.js', 'look.js', 'system.css', 'icon.png']) {
     const w = pageFixture(); writeFileSync(join(w, f), readFileSync(join(w, f), 'utf8') + '\n');
     assert.notEqual(build(w), first, f + ' changed and the id did not');
   }
@@ -160,6 +166,14 @@ test('page.sh gives every build an id: in the page, in the address of each of it
     writeFileSync(join(w, f), readFileSync(join(w, f), 'utf8').replace(a, ''));
     const r = runPage(['https://relay.example.com', out], w);
     assert.notEqual(r.status, 0, a); assert.match(r.stderr, /build id/, a);
+    assert.ok(!existsSync(out), 'nothing written after a refusal');
+  }
+  // look.js named in a way the build id cannot reach, or twice, is refused too.
+  for (const line of ['import { headline } from "./look.js";\n', "import { headline } from './look.js';\nimport { openItem } from './look.js';\n"]) {
+    const w = pageFixture(), out = join(mkdtempSync(join(tmpdir(), 'fd-out-')), 'p');
+    writeFileSync(join(w, 'app.js'), "import { seal } from './seal.js';\n" + line);
+    const r = runPage(['https://relay.example.com', out], w);
+    assert.notEqual(r.status, 0, line); assert.match(r.stderr, /build id/, line);
     assert.ok(!existsSync(out), 'nothing written after a refusal');
   }
 });
@@ -457,7 +471,7 @@ function pageRepo() {
   writeFileSync(join(dir, 'deploy', 'page.sh'), read('deploy/page.sh'), { mode: 0o755 });
   writeFileSync(join(dir, 'relay', 'web', 'index.html'), '<meta http-equiv="Content-Security-Policy" content="connect-src \'self\' __RELAY_ORIGIN__">\n<meta name="build" content="">\n<link rel="stylesheet" href="system.css">\n<link rel="apple-touch-icon" href="icon.png">\n<script type="module" src="app.js"></script>\n');
   writeFileSync(join(dir, 'relay', 'web', 'app.js'), "import { seal } from './seal.js';\n");
-  for (const f of ['seal.js', 'system.css', 'icon.png']) writeFileSync(join(dir, 'relay', 'web', f), '// ' + f + '\n');
+  for (const f of ['seal.js', 'look.js', 'system.css', 'icon.png']) writeFileSync(join(dir, 'relay', 'web', f), '// ' + f + '\n');
   const git = (...a) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
   git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'the page');
   const env = { ...process.env }; delete env.FRONTDESK_WEB_DIR;

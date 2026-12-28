@@ -1,0 +1,93 @@
+// What the phone page must keep while its look changes. It reads the page's files as text, so it needs
+// no browser; scripts/ui-check.mjs is the check in WebKit. Neither script is imported or run here.
+// Run: node --test --test-reporter=spec test/page-look.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const html = read('relay/web/index.html');
+const app = read('relay/web/app.js');
+const css = read('relay/web/system.css');
+const uiCheck = read('scripts/ui-check.mjs');
+const mutants = read('scripts/mutants.mjs');
+
+test('every id that ui-check.mjs uses is in the page', () => {
+  // '#item=...' and '#pair=...' are links, not ids.
+  const used = [...new Set([...uiCheck.matchAll(/#([A-Za-z][\w-]*)(?![\w=-])/g)].map((m) => m[1]))];
+  for (const id of ['items', 'pairCode', 'item-d1', 'proj-']) assert.ok(used.includes(id), `the search finds #${id} in ui-check.mjs`);
+  const fixed = new Set([...html.matchAll(/\sid="([^"]+)"/g), ...app.matchAll(/\bid: '([^']+)'/g)].map((m) => m[1]));
+  // app.js makes some ids from a name and an id of the laptop: id: `item-${item.id}`
+  const made = [...app.matchAll(/\bid: `([\w-]+-)\$\{/g)].map((m) => m[1]);
+  const gone = used.filter((id) => !fixed.has(id) && !made.some((p) => id.startsWith(p)));
+  assert.deepEqual(gone, [], 'ids that are in neither index.html nor app.js');
+});
+
+test('every find line of PAGE_MUTANTS is in its file exactly once', () => {
+  const list = /const PAGE_MUTANTS = \[\n([\s\S]*?)\n\];/.exec(mutants)?.[1] ?? '';
+  const string = String.raw`'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"`;
+  const found = [...list.matchAll(new RegExp(String.raw`\bfile: (${string}),[\s\S]*?\bfind: (${string})`, 'g'))]
+    .map((m) => m.slice(1).map((s) => s.slice(1, -1).replace(/\\(.)/g, (_, c) => (c === 'n' ? '\n' : c))));
+  assert.ok(found.length > 0, 'PAGE_MUTANTS is found');
+  assert.equal(found.length, list.match(/\{ name: /g).length, 'every mutant is read');
+  for (const [file, find] of found) assert.equal(read(file).split(find).length - 1, 1, `${file}: ${find}`);
+});
+
+test('no hex colour is in index.html or app.js', () => {
+  for (const [name, text] of [['index.html', html], ['app.js', app]]) {
+    assert.deepEqual(text.match(/#[0-9A-Fa-f]{3,8}\b/g) || [], [], name);
+  }
+});
+
+test('every font size of the page is on the closed list of ui-check.mjs', () => {
+  const scale = [.../const scale = \[([^\]]*)\]/.exec(uiCheck)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(scale.includes('14.5px') && !scale.includes('14px'), 'the list is found');
+  for (const [name, text] of [['index.html', html], ['app.js', app]]) {
+    const sizes = [
+      ...[...text.matchAll(/font-size\s*:\s*([^;}"'`]+)/g)].map((m) => m[1].trim()),
+      ...[...text.matchAll(/fontSize\s*[=:]\s*['"`]([^'"`]+)/g)].map((m) => m[1].trim()),
+      // font: 600 27px/1 var(--mono)   The size is the first length; font: inherit has none.
+      ...[...text.matchAll(/\bfont\s*:\s*([^;}"'`]+)/g)].filter((m) => m[1].trim() !== 'inherit')
+        .map((m) => /(?:^|\s)([\d.]+[a-z%]+)/.exec(m[1])?.[1] ?? m[1].trim()),
+    ];
+    if (name === 'index.html') assert.ok(sizes.length > 10, 'the sizes are found');
+    assert.deepEqual([...new Set(sizes)].filter((s) => !scale.includes(s)), [], name);
+  }
+});
+
+const TEXT = ['--ink', '--ink-2', '--ink-3', '--info', '--info-ink', '--bad', '--warn', '--warn-ink', '--ok', '--muted'];
+const UNDER = ['--page', '--surface', '--surface-2', '--surface-3'];
+// Two pairs were under 4.5 before the restyle (4.46 and 4.34). They are let through by their values, so
+// a new colour is held to the rule. Remove this list when the Morning colours are in.
+const BEFORE = ['light --ok #25803D on --surface-3 #F1F3F5', 'light --muted #68737F on --surface-3 #F1F3F5'];
+const themes = () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const block = (selector) => Object.fromEntries([...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) => m[1].trim() === selector)
+    .flatMap((m) => [...m[2].matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)].map((t) => [t[1], t[2].trim()])));
+  const light = block(':root'), dark = block('[data-theme="dark"]');
+  for (const t of [...UNDER, '--ink']) assert.ok(light[t] && dark[t], `${t} is set in both themes`);
+  return { light, dark: { ...light, ...dark } };
+};
+const luminance = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+test('every text token has a contrast of 4.5 or more on the page and its surfaces, in both themes', () => {
+  const low = [];
+  for (const [theme, tokens] of Object.entries(themes())) {
+    for (const t of [...TEXT, ...UNDER]) assert.match(tokens[t] ?? '', /^#[0-9A-Fa-f]{6}$/, `${theme} ${t} is a plain colour`);
+    for (const t of TEXT) for (const u of UNDER) {
+      const got = contrast(tokens[t], tokens[u]);
+      const pair = `${theme} ${t} ${tokens[t]} on ${u} ${tokens[u]}`;
+      if (got < 4.5 && !BEFORE.includes(pair)) low.push(`${pair}: ${got.toFixed(2)}`);
+    }
+  }
+  assert.deepEqual(low, []);
+});
