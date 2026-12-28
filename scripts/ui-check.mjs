@@ -427,6 +427,11 @@ try {
   check('Projects lists each project', (await page.$$('#projects .row')).length === 5);
   check('usage shows', /46%/.test(await page.textContent('#usage')) && /12%/.test(await page.textContent('#usage')));
   check('the first look counts what needs you, what works and what runs', JSON.stringify(await page.$$eval('.over__n', (ns) => ns.map((n) => n.textContent))) === JSON.stringify(['4', '1', '2']), JSON.stringify(await page.$$eval('.over__n', (ns) => ns.map((n) => n.textContent))));
+  const lead = (await page.innerText('.lead')).trim();
+  check('the headline says in words how many things need you', lead === '4 things need you', lead);
+  const painted = await page.$$eval('#overview .over__t', (els) => els.map((e) => getComputedStyle(e).backgroundColor));
+  check('the two cards have the colour of the hour', painted.length === 2 && painted[0] === painted[1] && /^rgb\(/.test(painted[0])
+    && painted[0] === await page.$eval('#overview .over__t', (e) => e.style.getPropertyValue('--b')), painted.join(' '));
   check('branches waiting to be merged are listed', /Add the export button/.test(await page.textContent('#waiting').catch(() => '')) && /merged at the Mac/.test(await page.textContent('#waiting').catch(() => '')));
   check('a finished bead is a notice', (await page.$('#notices #item-f1')) !== null);
 
@@ -579,6 +584,11 @@ try {
   await page.waitForFunction(() => /herdr/.test(document.querySelector('#watchAlert')?.textContent || '') && !document.querySelector('#watchAlert').hidden, null, { timeout: 8000 }).catch(() => {});
   check('herdr down shows a banner', /herdr/.test(await page.textContent('#watchAlert')) && !(await page.$eval('#watchAlert', (e) => e.hidden)));
 
+  await put({ ...SNAP, launchbox: 'down' });
+  await see(page, '#usage', /Not known now/);
+  check('LaunchBox down shows a dash for the beads and no usage', (await text(page, '#overRun')) === '–' && (await text(page, '#usage')) === 'Not known now' && (await text(page, '#overWork')) === '1',
+    `${await text(page, '#overRun')} / ${await text(page, '#usage')}`);
+
   // Pushes failing.
   await put({ ...SNAP, pushFailingSince: clock - 60_000, pushError: 'Bark answered 400' });
   await page.waitForFunction(() => /Pushes are failing/.test(document.querySelector('#watchAlert')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
@@ -588,6 +598,8 @@ try {
   await put({ ...SNAP, items: [] });
   await page.waitForSelector('#items .blank', { timeout: 8000 }).catch(() => {});
   check('the empty state says what happens next', /Nothing needs you/.test(await page.textContent('#items')) && /push/.test(await page.textContent('#items')));
+  const calm = (await page.innerText('.lead')).trim();
+  check('with nothing open the headline has no number, and the count reads 0', calm === 'Nothing needs you' && (await page.textContent('#overNeed')) === '0' && !(await visible(page, '#overNeed')), calm);
   await page.screenshot({ path: path.join(OUT, '04-empty.png'), fullPage: true });
 
   // An answer leaves the phone as an envelope, with its own time and a counter above the last.

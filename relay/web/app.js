@@ -1,6 +1,7 @@
 // The phone page. It pairs with the laptop, keeps its keys in IndexedDB, opens the laptop's sealed
 // snapshots and seals its answers. The relay between them can open neither.
 import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, open, nextCounter } from './seal.js';
+import { headline, hourColours } from './look.js';
 
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -9,6 +10,7 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
   const theme = () => {
     document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light';
     document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim();
+    paintCards();
   };
   theme(); dark.addEventListener('change', theme);
   const KEY = 'frontdeskToken';
@@ -131,7 +133,7 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
   function clearPage() {
     gen++; rendered = false;
     for (const id of ['items', 'notices', 'sessions', 'nudgeTarget', 'projects', 'waiting', 'recent']) $(id).replaceChildren();
-    for (const id of ['needCount', 'noticeCount', 'sessCount', 'projCount', 'usage', 'overNeed', 'overWork', 'overRun', 'muteState', 'muteNote', 'nudgeNote', 'watchAlert']) $(id).textContent = '';
+    for (const id of ['needCount', 'noticeCount', 'sessCount', 'projCount', 'usage', 'overNeed', 'leadText', 'overWork', 'overWorkWord', 'overRun', 'overRunWord', 'muteState', 'muteNote', 'nudgeNote', 'watchAlert']) $(id).textContent = '';
     $('nudgeText').value = '';
     for (const id of ['noticesSect', 'recentSect', 'watchAlert']) show(id, false);
     sent.clear(); projSent.clear(); projNote.clear(); agentSeqs.clear();
@@ -432,21 +434,39 @@ import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, ope
     ] : []));
   }
 
-  // The first look. A number is blue only where something waits for you: blue means "act".
+  // The two cards have the colour of the sky at the phone's own hour.
+  function paintCards() {
+    const now = new Date(), style = getComputedStyle(document.documentElement);
+    const tokens = Object.fromEntries([0, 1, 2, 3, 4, 5].map((n) => [`--sky-${n}`, style.getPropertyValue(`--sky-${n}`).trim()]));
+    const { b, f } = hourColours(tokens, now.getHours() + now.getMinutes() / 60);
+    for (const el of document.querySelectorAll('#overview .over__t')) { el.style.setProperty('--b', b); el.style.setProperty('--f', f); }
+  }
+
+  // The first look: the headline says how much waits for you, the cards what runs and what is used.
   function renderOverview(data) {
     const need = (data.items || []).filter((i) => !isNotice(i)).length;
+    const said = headline(need);
+    // The count is an element of its own. "Nothing needs you" has no number: the 0 stays, not shown.
     $('overNeed').textContent = String(need);
-    $('overNeed').dataset.on = need ? '1' : '0';
-    $('overWork').textContent = String((data.agents || []).filter((a) => a.status === 'working').length);
-    $('overRun').textContent = String((data.projects || []).reduce((n, p) => n + (p.running || 0), 0));
-    const u = data.usage;
+    $('overNeed').hidden = !need;
+    $('leadText').textContent = need ? said.slice(String(need).length) : said;
+    const working = (data.agents || []).filter((a) => a.status === 'working').length;
+    $('overWork').textContent = String(working);
+    $('overWorkWord').textContent = working === 1 ? 'session' : 'sessions';
+    // While LaunchBox cannot be reached, the snapshot still holds the last numbers read from it.
+    const down = data.launchbox === 'down';
+    const running = (data.projects || []).reduce((n, p) => n + (p.running || 0), 0);
+    $('overRun').textContent = down ? '–' : String(running);
+    $('overRunWord').textContent = !down && running === 1 ? 'bead' : 'beads';
+    const u = down ? null : data.usage;
     const meter = (name, pct) => {
       const known = Number.isFinite(pct);
       const bar = h('i'); bar.style.width = `${known ? Math.max(0, Math.min(100, pct)) : 0}%`;
       return h('div', {}, h('div', { class: 'use__l' }, name, h('span', { class: 'mono', text: known ? `${pct}%` : 'unknown' })),
-        h('div', { class: 'use__b', 'data-near': known && pct >= 80 ? '1' : '0' }, bar));
+        h('div', { class: 'use__b' }, bar));
     };
-    $('usage').replaceChildren(...(u ? [meter('Claude, 5 hours', u.fiveHour), meter('Claude, week', u.sevenDay)] : []));
+    $('usage').replaceChildren(...(u ? [meter('5 hours', u.fiveHour), meter('This week', u.sevenDay)] : [h('div', { class: 'use__l', text: 'Not known now' })]));
+    paintCards();
   }
 
   function renderNudge(data) {

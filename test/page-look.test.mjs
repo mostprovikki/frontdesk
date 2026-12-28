@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { headline, hourColours } from '../relay/web/look.js';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const html = read('relay/web/index.html');
@@ -132,4 +133,96 @@ test('the page tokens are the Morning values', () => {
     const got = Object.fromEntries(Object.keys(want).map((name) => [name, plain(own[theme][name])]));
     assert.deepEqual(got, want, theme);
   }
+});
+
+test('the overview keeps its three numbers in order', () => {
+  const numbers = [...html.matchAll(/<span\b[^>]*>/g)].map((m) => m[0])
+    .filter((tag) => /class="[^"]*\bover__n\b/.test(tag)).map((tag) => /id="([^"]+)"/.exec(tag)?.[1]);
+  assert.deepEqual(numbers, ['overNeed', 'overWork', 'overRun']);
+  const lead = /<h2 class="lead">([\s\S]*?)<\/h2>/.exec(html)?.[1] ?? '';
+  assert.match(lead, /id="overNeed"/, 'the count is inside the headline');
+  // What needs the owner comes before the cards.
+  const at = ['class="lead"', 'id="items"', 'id="overview"', 'id="overWork"', 'id="overRun"', 'id="usage"', 'id="noticesSect"']
+    .map((what) => html.indexOf(what));
+  assert.ok(at.every((n) => n > 0), `every part is there: ${at}`);
+  assert.deepEqual(at, [...at].sort((a, b) => a - b), 'headline, items, overview, notices');
+  assert.equal(html.match(/class="over__t"/g)?.length, 2, 'two cards');
+});
+
+// app.js needs a browser to load, so the functions that fill and paint the overview are taken out of
+// its text and run on elements that hold only what they use.
+const element = () => ({
+  textContent: '', hidden: false, kids: [], style: { set: {}, setProperty(k, v) { this.set[k] = v; } },
+  replaceChildren(...kids) { this.kids = kids; },
+});
+const words = (el) => (typeof el === 'string' ? el : [el.textContent, ...el.kids.map(words)].filter(Boolean).join(' '));
+function overview({ hour = [8, 30], tokens = {} } = {}) {
+  const own = (name) => {
+    const text = new RegExp(String.raw`\n  function ${name}\([^)]*\) \{\n[\s\S]*?\n  \}\n`).exec(app)?.[0];
+    assert.ok(text, `app.js has the function ${name}`);
+    return text;
+  };
+  const els = {}, cards = [element(), element()];
+  const $ = (id) => (els[id] ??= element());
+  const h = (tag, attrs = {}, ...kids) => Object.assign(element(), { textContent: attrs.text ?? '', kids });
+  const document = { documentElement: {}, querySelectorAll: (q) => (q === '#overview .over__t' ? cards : []) };
+  const getComputedStyle = () => ({ getPropertyValue: (name) => ` ${tokens[name] ?? ''}` });
+  const Clock = class { getHours() { return hour[0]; } getMinutes() { return hour[1]; } };
+  const isNotice = (i) => !!i.notice;
+  const renderOverview = new Function('$', 'h', 'headline', 'hourColours', 'isNotice', 'document', 'getComputedStyle', 'Date',
+    `${own('paintCards')}${own('renderOverview')} return renderOverview;`)($, h, headline, hourColours, isNotice, document, getComputedStyle, Clock);
+  return { els, cards, renderOverview };
+}
+const SKIES = Object.fromEntries(['light', 'dark'].map((t) => [t, Object.fromEntries(Object.entries(MORNING[t]).filter(([k]) => k.startsWith('--sky-')))]));
+const DAY = {
+  launchbox: 'ok', usage: { fiveHour: 46, sevenDay: 12 },
+  items: [{}, { notice: true }, {}, {}],
+  agents: [{ status: 'working' }, { status: 'idle' }], projects: [{ running: 1 }, { running: 1 }, {}],
+};
+
+test('the headline says in words how many things need the owner', () => {
+  const o = overview({ tokens: SKIES.light });
+  const said = (items) => {
+    o.renderOverview({ ...DAY, items });
+    const { overNeed, leadText } = o.els;
+    return { count: overNeed.textContent, seen: (overNeed.hidden ? '' : overNeed.textContent) + leadText.textContent };
+  };
+  assert.deepEqual(said(DAY.items), { count: '3', seen: '3 things need you' });
+  assert.deepEqual(said([{}]), { count: '1', seen: '1 thing needs you' });
+  assert.deepEqual(said([]), { count: '0', seen: 'Nothing needs you' });
+  assert.deepEqual(said(Array(12).fill({})), { count: '12', seen: '12 things need you' });
+});
+
+test('the two cards say what works now and how much of Claude is used', () => {
+  const o = overview({ tokens: SKIES.light });
+  o.renderOverview(DAY);
+  assert.deepEqual([o.els.overWork.textContent, o.els.overWorkWord.textContent], ['1', 'session']);
+  assert.deepEqual([o.els.overRun.textContent, o.els.overRunWord.textContent], ['2', 'beads']);
+  assert.equal(words(o.els.usage), '5 hours 46% This week 12%');
+  o.renderOverview({ ...DAY, usage: { fiveHour: null, sevenDay: 12 } });
+  assert.equal(words(o.els.usage), '5 hours unknown This week 12%');
+});
+
+test('with LaunchBox not reachable the beads are a dash and the usage is not known', () => {
+  const o = overview({ tokens: SKIES.light });
+  // The laptop keeps the last projects and usage it read, so old numbers are still in the snapshot.
+  o.renderOverview({ ...DAY, launchbox: 'down' });
+  assert.deepEqual([o.els.overRun.textContent, o.els.overRunWord.textContent], ['–', 'beads']);
+  assert.equal(words(o.els.usage), 'Not known now');
+  assert.equal(o.els.overWork.textContent, '1', 'sessions do not come from LaunchBox');
+  o.renderOverview({ ...DAY, usage: null });
+  assert.equal(o.els.overRun.textContent, '2');
+  assert.equal(words(o.els.usage), 'Not known now');
+});
+
+test('the cards are painted for the hour of the phone, with each report and each new theme', () => {
+  for (const theme of ['light', 'dark']) {
+    const o = overview({ hour: [8, 30], tokens: SKIES[theme] });
+    o.renderOverview(DAY);
+    const want = hourColours(SKIES[theme], 8.5);
+    for (const card of o.cards) assert.deepEqual(card.style.set, { '--b': want.b, '--f': want.f }, theme);
+  }
+  const change = /const theme = \(\) => \{([\s\S]*?)\n  \};/.exec(app)?.[1] ?? '';
+  assert.match(change, /dataset\.theme = [\s\S]*paintCards\(\);/, 'a new theme paints them, after it is set');
+  assert.match(html, /\.over__t \{[^}]*background: var\(--b, [^}]*color: var\(--f, /, 'the card shows the two colours');
 });
