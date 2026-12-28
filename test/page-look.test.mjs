@@ -353,6 +353,12 @@ test('a refresh keeps the open item, the typed reply and the focus', () => {
   assert.deepEqual(p.items().map((x) => x.id), ['item-new', 'item-t', 'item-c', 'item-late'], 'in the order of the report');
   p.render([C, turn('t')]);
   assert.deepEqual([p.items().map((x) => x.id), p.doc.activeElement === box], [['item-c', 'item-t'], true], 'also when the order changes');
+  p.render([turn('t'), C]);
+  assert.deepEqual([p.items().map((x) => x.id), p.doc.activeElement === box], [['item-t', 'item-c'], true], 'also when its own card is the one that moves');
+  // On the phone a focus that is given back can still close the keyboard: a card in its place stays put.
+  box.focus = () => assert.fail('the card was taken out of the page');
+  p.render([ask('new'), turn('t'), C]);
+  assert.equal(p.doc.activeElement, box);
 });
 
 test('when an answer is done and its item leaves, the next one that can be answered opens, off for one second', async () => {
