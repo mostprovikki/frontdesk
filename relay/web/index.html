@@ -17,6 +17,8 @@
   /* The page follows the phone: app.js sets the theme. Until then nothing flashes in the wrong one. */
   html:not([data-theme]) body { animation: late 0s 2s both; }
   @keyframes late { from { visibility: hidden; } to { visibility: visible; } }
+  /* --bar: the height of the bar at the bottom, with the safe area. The page keeps that room free. */
+  :root { --bar: calc(58px + env(safe-area-inset-bottom)); scroll-padding-bottom: var(--bar); }
   body { -webkit-tap-highlight-color: transparent; }
 
   .appbar {
@@ -27,8 +29,9 @@
   .appbar .state { font-size: 12.5px; font-variant-numeric: tabular-nums; }
   .bell { width: 26px; height: 26px; flex: none; border-radius: 7px; background: var(--info-fill); color: var(--on-fill); padding: 4px; }
 
-  .phone { max-width: 560px; padding: 16px 14px calc(44px + env(safe-area-inset-bottom)); }
+  .phone { max-width: 560px; padding: 16px 14px calc(var(--bar) + 22px); }
   .phone .sect { margin: 26px 0 0; }
+  .phone .page > .sect:first-child { margin-top: 10px; }
   .phone .sect__t { margin: 0 4px 10px; gap: 8px; font-size: 14.5px; letter-spacing: -.01em; }
   .phone .card, .phone .blank { border-radius: 14px; }
   .phone .card__body { padding: 16px; gap: 12px; }
@@ -124,6 +127,37 @@
   .projrow .btn { height: 44px; min-width: 92px; padding: 0 14px; font-size: 13.5px; font-weight: 500; }
   .aside { margin: 14px 4px 8px; }
 
+  .muteline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 4px 14px; color: var(--ink-2); font-size: 13.5px; }
+  #muteLineText { flex: 1; min-width: 0; }
+  .phone .muteline .btn { height: 44px; padding: 0 14px; font-size: 13.5px; }
+  .muteline .note { flex-basis: 100%; }
+
+  /* The bar: four pages, in reach of a thumb. It goes while a text box has the focus, so the
+     keyboard does not push it over the box. */
+  .tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; box-sizing: border-box;
+    height: var(--bar); padding-bottom: env(safe-area-inset-bottom);
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 84%, transparent);
+    -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
+  }
+  body:has(textarea:focus, input[type="text"]:focus) .tabbar { display: none; }
+  .tabbar button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer;
+    border: 0; padding: 0; background: none; color: var(--ink-2); font: inherit; font-size: 11px; font-weight: 500;
+  }
+  .tabbar button[aria-current="page"] { color: var(--info); font-weight: 600; }
+  .tabbar button:focus-visible { outline: 2px solid var(--info); outline-offset: -4px; }
+  .tabbar__i { position: relative; }
+  .tabbar__i svg { display: block; width: 24px; height: 24px; }
+  .tabbar__mark { position: absolute; left: 15px; top: -4px; }
+  .badge {
+    display: grid; place-items: center; box-sizing: border-box; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px;
+    background: var(--info-fill); color: var(--on-fill); font-size: 10.5px; font-weight: 700; line-height: 1;
+  }
+  .dotb { display: block; width: 9px; height: 9px; margin: 2px 0 0 4px; border-radius: 50%; background: var(--bad); }
+  .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
   /* Pairing: one thing on the screen. */
   .solo { text-align: center; padding: 30px 6px 0; }
   .solo .bell { width: 58px; height: 58px; border-radius: 15px; padding: 9px; }
@@ -190,9 +224,16 @@
   </section>
 
   <section id="mainView" hidden>
+    <!-- Four pages, one shown at a time: the others are hidden and stay in the document. -->
+    <div id="page-needs" class="page">
     <!-- The headline names the list under it. needCount holds the same number, out of sight. -->
     <h2 class="lead"><span id="overNeed" class="over__n"></span><span id="leadText"></span></h2>
     <span id="needCount" hidden></span>
+    <div id="muteLine" class="muteline" hidden>
+      <span id="muteLineText"></span>
+      <button id="muteLineResume" type="button" class="btn" aria-label="Resume pushes">Resume</button>
+      <span id="muteLineNote" class="t-meta note" role="status"></span>
+    </div>
     <div id="items" role="group" aria-label="What needs you"></div>
 
     <div class="over" id="overview">
@@ -214,6 +255,13 @@
       <div id="notices" class="stack"></div>
     </div>
 
+    <div class="sect" id="recentSect" hidden>
+      <h2 class="sect__t">Answered</h2>
+      <div class="card" id="recent"></div>
+    </div>
+    </div>
+
+    <div id="page-sessions" class="page" hidden>
     <div class="sect">
       <h2 class="sect__t">Sessions <span id="sessCount" class="mono count"></span></h2>
       <div id="sessions"></div>
@@ -229,12 +277,17 @@
       </div></div>
     </div>
 
+    </div>
+
+    <div id="page-projects" class="page" hidden>
     <div class="sect" id="projectsSect">
       <h2 class="sect__t">Projects <span id="projCount" class="mono count"></span></h2>
       <div id="projects"></div>
       <div id="waiting"></div>
     </div>
+    </div>
 
+    <div id="page-settings" class="page" hidden>
     <div class="sect">
       <h2 class="sect__t">Pushes</h2>
       <div class="card"><div class="card__body stack">
@@ -248,11 +301,6 @@
       </div></div>
     </div>
 
-    <div class="sect" id="recentSect" hidden>
-      <h2 class="sect__t">Answered</h2>
-      <div class="card" id="recent"></div>
-    </div>
-
     <details class="setup">
       <summary class="t-meta">This phone</summary>
       <div class="card"><div class="card__body stack">
@@ -260,6 +308,27 @@
         <button id="unpair" class="btn">Unpair this phone</button>
       </div></div>
     </details>
+    </div>
+
+    <!-- Inside the main view, so it is not there while pairing, loading or in the browser. -->
+    <nav class="tabbar" aria-label="Pages">
+      <button id="tab-needs" type="button" aria-current="page">
+        <span class="tabbar__i" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13.5 6.5 5h11L20 13.5V19H4zM4 13.5h4.5L10 16h4l1.5-2.5H20"/></svg><span class="tabbar__mark" hidden></span></span>
+        <span>Needs you<span class="unseen"></span></span>
+      </button>
+      <button id="tab-sessions" type="button">
+        <span class="tabbar__i" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5h17v14h-17zM7 9.5l3 2.5-3 2.5M12.5 15H17"/></svg><span class="tabbar__mark" hidden></span></span>
+        <span>Sessions<span class="unseen"></span></span>
+      </button>
+      <button id="tab-projects" type="button">
+        <span class="tabbar__i" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6h6l2 2.5h9V19h-17z"/></svg><span class="tabbar__mark" hidden></span></span>
+        <span>Projects<span class="unseen"></span></span>
+      </button>
+      <button id="tab-settings" type="button">
+        <span class="tabbar__i" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4"/></svg><span class="tabbar__mark" hidden></span></span>
+        <span>Settings<span class="unseen"></span></span>
+      </button>
+    </nav>
   </section>
 </main>
 

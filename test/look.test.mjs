@@ -1,7 +1,7 @@
 // The pure parts of the phone page's look. Run: node --test --test-reporter=spec test/look.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { headline, dialogLines, openItem, hourColours } from '../relay/web/look.js';
+import { headline, dialogLines, openItem, hourColours, isNotice, pageMarks } from '../relay/web/look.js';
 
 test('dialogLines never drops a line that has a word in it', () => {
   const text = [
@@ -41,6 +41,40 @@ test('openItem: the push target, else the one the owner opened, else the first',
   assert.equal(openItem(items, 'gone', 'gone too'), 'a');
   assert.equal(openItem(items), 'a');
   assert.equal(openItem([], 'a', 'b'), null);
+});
+
+const ON = { state: 'on' };
+const REPORT = {
+  items: [{ kind: 'dialog', actions: [] }, { kind: 'bead', actions: ['bead.retry'] }, { kind: 'run', actions: [] }],
+  agents: [{ status: 'working' }, { status: 'idle' }],
+  projects: [{ name: 'api', state: 'active' }, { name: 'web', state: 'paused' }],
+};
+
+test('a project with an error puts a dot on Projects', () => {
+  assert.equal(pageMarks(REPORT, ON).projects.dot, false);
+  const one = pageMarks({ ...REPORT, projects: [...REPORT.projects, { name: 'billing', state: 'error' }] }, ON);
+  assert.deepEqual(one.projects, { count: 0, dot: true, say: 'billing has an error' });
+  assert.deepEqual([one.needs.dot, one.sessions.dot, one.settings.dot], [false, false, false], 'and on no other page');
+  const two = pageMarks({ projects: [{ name: 'a', state: 'error' }, { name: 'b', state: 'error' }] }, ON);
+  assert.equal(two.projects.say, '2 projects have an error');
+});
+
+test('the count on Needs you leaves the notices out', () => {
+  assert.deepEqual(REPORT.items.map(isNotice), [false, false, true]);
+  assert.deepEqual(pageMarks(REPORT, ON).needs, { count: 2, dot: false, say: '2 things need you' });
+  assert.deepEqual(pageMarks({}, ON).needs, { count: 0, dot: false, say: 'Nothing needs you' });
+});
+
+test('Settings has a dot while pushes are off or muted, and says which', () => {
+  assert.deepEqual(pageMarks(REPORT, ON).settings, { count: 0, dot: false, say: 'Pushes are on' });
+  assert.deepEqual(pageMarks(REPORT, { state: 'muted', until: '22:10' }).settings, { count: 0, dot: true, say: 'Pushes are muted until 22:10' });
+  assert.deepEqual(pageMarks(REPORT, { state: 'off' }).settings, { count: 0, dot: true, say: 'Pushes are off' });
+});
+
+test('Sessions and Projects say in one line what they hold', () => {
+  const m = pageMarks(REPORT, ON);
+  assert.deepEqual([m.sessions.say, m.projects.say], ['1 of 2 sessions working', '2 projects']);
+  assert.deepEqual([pageMarks({}, ON).sessions.say, pageMarks({ projects: [{}] }, ON).projects.say], ['No session', '1 project']);
 });
 
 // The sky of the approved design, light and dark.

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { headline, hourColours, dialogLines, openItem } from '../relay/web/look.js';
+import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } from '../relay/web/look.js';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const html = read('relay/web/index.html');
@@ -20,7 +20,9 @@ test('every id that ui-check.mjs uses is in the page', () => {
   const fixed = new Set([...html.matchAll(/\sid="([^"]+)"/g), ...app.matchAll(/\bid: '([^']+)'/g)].map((m) => m[1]));
   // app.js makes some ids from a name and an id of the laptop: id: `item-${item.id}`
   const made = [...app.matchAll(/\bid: `([\w-]+-)\$\{/g)].map((m) => m[1]);
-  const gone = used.filter((id) => !fixed.has(id) && !made.some((p) => id.startsWith(p)));
+  // ui-check.mjs makes some too: `#tab-${name}` reads as "tab-", the start of ids that index.html has.
+  const starts = (id) => id.endsWith('-') && [...fixed].some((f) => f.startsWith(id));
+  const gone = used.filter((id) => !fixed.has(id) && !starts(id) && !made.some((p) => id.startsWith(p)));
   assert.deepEqual(gone, [], 'ids that are in neither index.html nor app.js');
 });
 
@@ -244,6 +246,7 @@ class El {
   set textContent(v) { this.replaceChildren(); this.own = String(v); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
   contains(el) { for (let e = el; e; e = e.parent) if (e === this) return true; return false; }
   remove() {
     if (!this.parent) return;
@@ -279,7 +282,7 @@ function itemsPage({ hash = '', answer = async () => 7 } = {}) {
   const part = /\n  \/\/ -{4} items -+\n([\s\S]*?)\n  \/\/ -{4} sessions/.exec(app)?.[1];
   assert.ok(helper && part, 'app.js has h() and its items part');
   const timers = [], sent = new Map(), posted = [], location = { hash };
-  const page = new Function('$', 'document', 'location', 'sent', 'post', 'setTimeout', 'dialogLines', 'openItem', `
+  const page = new Function('$', 'document', 'location', 'sent', 'post', 'setTimeout', 'dialogLines', 'openItem', 'isNotice', `
     ${helper}
     const ANSWER_LIFE = 600000, NO_RESULT = 'No result came', relayNow = 1000, scrollBy = () => {};
     const ago = () => '1 min', hm = () => '10:00', localTimes = (t) => t;
@@ -288,7 +291,7 @@ function itemsPage({ hash = '', answer = async () => 7 } = {}) {
     let scrolled = false, rendered = false;
     ${part}
     return { card, render(data) { renderItems(data); rendered = true; }, link(hash) { location.hash = hash; scrolled = false; } };`)(
-    $, doc, location, sent, (body) => { posted.push(body); return answer(body); }, (run, ms) => timers.push({ run, ms }), dialogLines, openItem);
+    $, doc, location, sent, (body) => { posted.push(body); return answer(body); }, (run, ms) => timers.push({ run, ms }), dialogLines, openItem, isNotice);
   const items = () => $('items').querySelectorAll(':scope > .card');
   const head = (id) => $(`item-${id}`).children.find((k) => k.tag === 'button');
   const body = (id) => $(`item-${id}`).querySelector('.card__body');
@@ -469,4 +472,132 @@ test('a notice shows its text and has no button', () => {
   assert.equal(el.querySelectorAll('button').length, 0);
   assert.equal(el.querySelector('.card__body').hidden, false);
   assert.match(el.textContent, /Question r[\s\S]*status: timeout/);
+});
+
+// The pages part of app.js on the small DOM, with the parts of the page it names.
+const PAGES = ['needs', 'sessions', 'projects', 'settings'];
+const plainHtml = html.replace(/<!--[\s\S]*?-->/g, '');
+const main = plainHtml.slice(plainHtml.indexOf('<section id="mainView"'), plainHtml.indexOf('</main>'));
+const nav = /<nav\b[\s\S]*?<\/nav>/.exec(main)?.[0] ?? '';
+function pagesPage() {
+  const doc = { activeElement: null, shown: [], createElement: (tag) => new El(doc, tag) }, root = new El(doc, 'main');
+  const add = (to, tag, attrs, cls = '') => {
+    const el = new El(doc, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.className = cls; to.append(el);
+    return el;
+  };
+  for (const p of PAGES) {
+    add(root, 'div', { id: `page-${p}`, ...(p === 'needs' ? {} : { hidden: '' }) });
+    const tab = add(root, 'button', { id: `tab-${p}`, ...(p === 'needs' ? { 'aria-current': 'page' } : {}) });
+    add(tab, 'span', { hidden: '' }, 'tabbar__mark'); add(tab, 'span', {}, 'unseen');
+  }
+  for (const id of ['muteLine', 'muteLineText', 'muteLineNote']) add(root, 'span', { id });
+  const $ = (id) => root.all().find((e) => e.id === id) ?? null, tops = [];
+  const helper = /\n  const h = \(tag[\s\S]*?\n  \};\n/.exec(app)?.[0];
+  const part = /\n  \/\/ -{4} pages -+\n([\s\S]*?)\n  \/\/ -{4} items/.exec(app)?.[1];
+  assert.ok(helper && part, 'app.js has h() and its pages part');
+  const page = new Function('$', 'document', 'scrollTo', 'pageMarks', `${helper}
+    const show = (id, on) => { $(id).hidden = !on; }, hm = (ms) => 'time ' + ms;
+    ${part}
+    return { renderTabs, renderPages };`)($, doc, (x, y) => tops.push([x, y]), pageMarks);
+  const mark = (p) => $(`tab-${p}`).querySelector('.tabbar__mark');
+  return {
+    ...page, $, tops,
+    shown: () => PAGES.filter((p) => !$(`page-${p}`).hidden),
+    current: () => PAGES.filter((p) => $(`tab-${p}`).getAttribute('aria-current') === 'page'),
+    mark: (p) => (mark(p).hidden ? '' : `${mark(p).children[0].className} ${mark(p).textContent}`.trim()),
+    said: (p) => $(`tab-${p}`).querySelector('.unseen').textContent,
+  };
+}
+
+test('the main view has four pages and a bar with a button for each', () => {
+  assert.match(nav, /^<nav class="tabbar" aria-label="Pages">/);
+  const tabs = [...nav.matchAll(/<button id="tab-(\w+)"([^>]*)>[\s\S]*?<span>([^<]*)<span class="unseen">/g)]
+    .map((m) => [m[1], m[3], /aria-current="page"/.test(m[2])]);
+  assert.deepEqual(tabs, [['needs', 'Needs you', true], ['sessions', 'Sessions', false], ['projects', 'Projects', false], ['settings', 'Settings', false]]);
+  assert.doesNotMatch(nav, /<button[^>]*\bhidden/, 'no button is hidden');
+  assert.equal(plainHtml.match(/<nav\b/g).length, 1, 'the bar is in the main view only, so it is hidden with it');
+  const pages = [...main.matchAll(/<div id="page-(\w+)" class="page"( hidden)?>/g)].map((m) => [m[1], !!m[2]]);
+  assert.deepEqual(pages, [['needs', false], ['sessions', true], ['projects', true], ['settings', true]]);
+});
+
+test('each section is on its page', () => {
+  const where = {}, open = [];
+  for (const [tag, close, name] of main.matchAll(/<(\/?)(\w+)\b[^>]*>/g)) {
+    const id = /\bid="([^"]+)"/.exec(tag)?.[1] ?? '';
+    if (close) { if (name === 'div') open.pop(); continue; }
+    if (name === 'div') open.push(id);
+    if (id) where[id] = open.find((x) => x.startsWith('page-')) ?? 'none';
+  }
+  assert.deepEqual(open, [], 'every div closes');
+  const want = {
+    'page-needs': ['overNeed', 'needCount', 'muteLine', 'items', 'overview', 'usage', 'notices', 'recent'],
+    'page-sessions': ['sessions', 'sessCount', 'nudgeTarget', 'nudgeText', 'nudgeSend', 'nudgeNote'],
+    'page-projects': ['projects', 'projCount', 'waiting'],
+    'page-settings': ['muteState', 'muteHour', 'muteMorning', 'muteResume', 'muteNote', 'origin', 'unpair'],
+    none: PAGES.map((p) => `tab-${p}`),
+  };
+  for (const [page, ids] of Object.entries(want)) for (const id of ids) assert.equal(where[id], page, id);
+});
+
+test('a tap on a button shows its page from the top and hides the other three', () => {
+  const p = pagesPage();
+  for (const name of ['settings', 'projects', 'sessions', 'needs', 'needs']) {
+    p.tops.length = 0;
+    p.$(`tab-${name}`).click();
+    assert.deepEqual([p.shown(), p.current(), p.tops], [[name], [name], [[0, 0]]]);
+  }
+});
+
+test('a report changes the marks and neither the page nor the scroll place', () => {
+  const p = pagesPage();
+  p.$('tab-projects').click(); p.tops.length = 0;
+  p.renderPages({ now: 1000, items: [A, B, ask('r', { kind: 'run', actions: [] })], projects: [{ name: 'billing', state: 'error' }] });
+  assert.deepEqual([p.shown(), p.current(), p.tops], [['projects'], ['projects'], []]);
+  assert.deepEqual(PAGES.map(p.mark), ['badge 2', '', 'dotb', '']);
+  assert.deepEqual([p.said('needs'), p.said('projects')], [', 2 things need you', ', billing has an error']);
+  p.renderPages({ now: 1000 });
+  assert.deepEqual(PAGES.map(p.mark), ['', '', '', '']);
+  // Nothing that a refresh runs may move the page, also not the functions tested elsewhere.
+  const runs = [...app.matchAll(/\n  (?:async )?function (?:refresh|render\w+|chooseOpen|card|place)\([\s\S]*?\n  \}\n/g)].map((m) => m[0]);
+  assert.ok(runs.length >= 13, `the functions are found: ${runs.length}`);
+  for (const text of runs) assert.doesNotMatch(text, /showPage\(|scrollTo\(/);
+});
+
+test('a push shows Needs you from any page, and so does a forgotten pairing', () => {
+  const change = /addEventListener\('hashchange', \(\) => \{([\s\S]*?)\n    \}\);/.exec(app)?.[1] ?? '';
+  const went = (hash) => {
+    const to = [];
+    new Function('location', 'showPage', 'linkCode', 'refresh', `let scrolled, linked, mayPair; ${change}`)({ hash }, (n) => to.push(n), () => null, () => {});
+    return to;
+  };
+  assert.deepEqual([went('#item=b'), went('')], [['needs'], []]);
+  const clear = /\n  function clearPage\(\) \{([\s\S]*?)\n  \}\n/.exec(app)[1];
+  assert.match(clear, /renderTabs\(null\); showPage\('needs'\);/);
+  const p = pagesPage();
+  p.renderPages({ now: 1, items: [A], hold: true });
+  p.renderTabs(null);
+  assert.deepEqual([PAGES.map(p.mark), PAGES.map(p.said)], [['', '', '', ''], ['', '', '', '']], 'nothing of the laptop stays');
+});
+
+test('while pushes are off or muted a line under the headline says so, with Resume', () => {
+  const p = pagesPage();
+  const line = (data) => { p.renderPages({ now: 1000, ...data }); return [!p.$('muteLine').hidden, p.$('muteLineText').textContent, p.mark('settings')]; };
+  assert.deepEqual(line({}), [false, '', '']);
+  assert.deepEqual(line({ muteUntil: 2000 }), [true, 'Pushes are muted until time 2000.', 'dotb']);
+  assert.deepEqual(line({ hold: true }), [true, 'Pushes are off.', 'dotb']);
+  p.$('muteLineNote').textContent = 'Sent at 10:00.';
+  assert.deepEqual(line({ muteUntil: 1000 }), [false, '', ''], 'a mute that ended');
+  assert.equal(p.$('muteLineNote').textContent, '', 'its note does not come back with the next mute');
+  assert.match(main, /<\/h2>\s*<span id="needCount" hidden><\/span>\s*<div id="muteLine"[\s\S]*?<button id="muteLineResume"[^>]*>Resume<\/button>/);
+  assert.match(app, /\$\('muteLineResume'\)\.addEventListener\('click', \(\) => mute\(\{ action: 'policy\.resume' \}, \$\('muteLineNote'\)\)\);/);
+});
+
+test('the bar is fixed at the bottom, 58px and the safe area, and goes while a text box has the focus', () => {
+  assert.match(html, /--bar: calc\(58px \+ env\(safe-area-inset-bottom\)\);/);
+  const bar = /\n  \.tabbar \{([^}]*)\}/.exec(html)?.[1] ?? '';
+  for (const rule of ['position: fixed;', 'bottom: 0;', 'box-sizing: border-box;', 'height: var(--bar);', 'padding-bottom: env(safe-area-inset-bottom);']) assert.ok(bar.includes(rule), rule);
+  assert.match(html, /\.phone \{[^}]*padding: 16px 14px calc\(var\(--bar\) \+ \d+px\);/, 'the last line of a page is not under it');
+  assert.match(html, /body:has\(textarea:focus, input\[type="text"\]:focus\) \.tabbar \{ display: none; \}/);
 });

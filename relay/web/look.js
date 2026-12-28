@@ -4,6 +4,34 @@
 // The headline: how many things need the owner, in words.
 export const headline = (n) => (n === 0 ? 'Nothing needs you' : n === 1 ? '1 thing needs you' : `${n} things need you`);
 
+// A notice (a failed run, a note from the laptop) asks nothing of the owner, so it is not counted.
+export const isNotice = (i) => i.kind !== 'dialog' && i.kind !== 'turn' && !(i.actions || []).length;
+
+// What the bar says about each page: { count, dot, say }. count: a number to show, 0 for none. dot:
+// something there is not as it should be. say: the page in one line, also for a screen reader.
+// pushes: { state: 'on' | 'muted' | 'off', until: the end of a mute, as text }.
+export function pageMarks(data, pushes) {
+  const need = (data.items || []).filter((i) => !isNotice(i)).length;
+  const agents = data.agents || [], projects = data.projects || [];
+  const working = agents.filter((a) => a.status === 'working').length;
+  const wrong = projects.filter((p) => p.state === 'error');
+  const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  return {
+    needs: { count: need, dot: false, say: headline(need) },
+    sessions: { count: 0, dot: false, say: agents.length ? `${working} of ${many(agents.length, 'session')} working` : 'No session' },
+    projects: {
+      count: 0, dot: wrong.length > 0,
+      say: wrong.length === 1 ? `${wrong[0].name} has an error`
+        : wrong.length ? `${wrong.length} projects have an error`
+          : projects.length ? many(projects.length, 'project') : 'No project',
+    },
+    settings: {
+      count: 0, dot: pushes.state !== 'on',
+      say: pushes.state === 'muted' ? `Pushes are muted until ${pushes.until}` : `Pushes are ${pushes.state}`,
+    },
+  };
+}
+
 // The lines of a dialog's text: { rule: true } for a line drawn with 8 or more dashes and nothing
 // else, { text } for every other line, unchanged, so no word of a question is ever lost.
 const RULE = /^\s*[─━╌╍┄┅═\-_]{8,}\s*$/;

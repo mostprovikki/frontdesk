@@ -195,8 +195,15 @@ const tapPair = async (pg) => {
   await pg.waitForSelector('#lettersView:not([hidden])', { timeout: 8000 });
 };
 const buttons = (sel) => page.$$eval(`${sel} button`, (bs) => bs.map((b) => b.textContent.trim()));
+// The main view shows one of its four pages: taps this one's button, unless it is the current one.
+// The bar is not there while a text box has the focus, so the box lets go of it first.
+const goTo = async (name) => {
+  await page.evaluate(() => document.activeElement?.blur());
+  if ((await page.getAttribute(`#tab-${name}`, 'aria-current', { timeout: 5000 }).catch(() => null)) !== 'page') await page.click(`#tab-${name}`, { timeout: 5000 }).catch(() => {});
+};
 // One item is open, the others are a line each: opens this one, unless it is open.
 const openCard = async (id) => {
+  await goTo('needs');
   const head = `#item-${id} > button`;
   if ((await page.getAttribute(head, 'aria-expanded', { timeout: 5000 }).catch(() => null)) !== 'true') await page.click(head, { timeout: 5000 }).catch(() => {});
 };
@@ -447,7 +454,25 @@ try {
   check('branches waiting to be merged are listed', /Add the export button/.test(await page.textContent('#waiting').catch(() => '')) && /merged at the Mac/.test(await page.textContent('#waiting').catch(() => '')));
   check('a finished bead is a notice', (await page.$('#notices #item-f1')) !== null);
 
+  // The bar and its four pages.
+  const bar = await page.evaluate(() => {
+    const r = document.querySelector('.tabbar').getBoundingClientRect();
+    return { high: r.height, gap: innerHeight - r.bottom, buttons: [...document.querySelectorAll('.tabbar button')].map((b) => b.innerText.split('\n').pop().split(',')[0]) };
+  });
+  check('the bar is at the bottom of the screen, 58px high, with four buttons', bar.high === 58 && bar.gap === 0 && bar.buttons.join() === 'Needs you,Sessions,Projects,Settings', JSON.stringify(bar));
+  const wrongPages = [];
+  for (const name of ['sessions', 'projects', 'settings', 'needs']) {
+    await goTo(name);
+    const seen = await page.evaluate(() => ({ pages: [...document.querySelectorAll('.page')].filter((p) => p.checkVisibility()).map((p) => p.id).join(), wide: document.documentElement.scrollWidth > document.documentElement.clientWidth, top: scrollY }));
+    if (seen.pages !== `page-${name}` || seen.wide || seen.top || !(await visible(page, '.tabbar'))) wrongPages.push(`${name}: ${JSON.stringify(seen)}`);
+    await page.screenshot({ path: path.join(OUT, `02-page-${name}.png`) });
+  }
+  check('each button shows its page alone, from the top, with the bar in view', wrongPages.length === 0, wrongPages.join(' '));
+  const marks = await page.$$eval('.tabbar__mark', (ms) => ms.map((m) => (m.hidden ? '' : m.textContent || 'dot')));
+  check('the bar counts what needs you and has a dot on Projects for the error', marks.join() === '4,,dot,', marks.join());
+
   // Nudge: only sessions that can take a reply.
+  await goTo('sessions');
   const targets = await page.$$eval('#nudgeTarget option', (os) => os.map((o) => o.value).filter(Boolean));
   check('the nudge target lists only idle or done sessions', JSON.stringify(targets) === JSON.stringify(['w1:p1', 'w1:p3']), JSON.stringify(targets));
   await page.selectOption('#nudgeTarget', 'w1:p3');
@@ -455,6 +480,7 @@ try {
   // On the iPhone a tap on a button leaves the keyboard's focus in the box; a script click does too.
   // The box is off the screen at first, so the note is in view only if the page brings it there.
   await page.focus('#nudgeText');
+  check('the bar is not there while a text box has the focus', !(await visible(page, '.tabbar')));
   await page.evaluate(() => { scrollTo(0, 0); document.querySelector('#nudgeSend').click(); });
   const nudge = await lastAnswer(3);
   check('a nudge posts session.reply to the chosen session', JSON.stringify(nudge) === JSON.stringify({ action: 'session.reply', agentId: 'w1:p3', agentSeq: 13, text: 'Keep the old API name.' }), JSON.stringify(nudge));
@@ -467,12 +493,14 @@ try {
   check('a sent reply leaves its note in view', !!after.note && after.top >= after.bar && after.bottom <= after.high, JSON.stringify(after));
 
   // Mute.
+  await goTo('settings');
   await page.click('#muteHour');
   const muted = await lastAnswer(4);
   check('Mute 1 hour posts policy.mute for 60 minutes', JSON.stringify(muted) === JSON.stringify({ action: 'policy.mute', minutes: 60 }), JSON.stringify(muted));
   check('Mute offers until 07:00 and resume', (await page.$('#muteMorning')) !== null && (await page.$('#muteResume')) !== null);
 
   // Projects: Hold and Lift hold on the rows.
+  await goTo('projects');
   const rowText = async (id) => (await page.textContent(`#proj-${id}`).catch(() => '')) || '';
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check('a row not held offers Hold; a paused project offers none', same(await buttons('#proj-p1'), ['Hold']) && (await buttons('#proj-p2')).length === 0, JSON.stringify([await buttons('#proj-p1'), await buttons('#proj-p2')]));
@@ -536,7 +564,7 @@ try {
 
   // A sent answer whose result never comes (the snapshot keeps the last 20 results) works again after 10 minutes.
   const jump = async () => { clock += 601_000; await put(SNAP); };
-  const holdTwice = async (id) => { await page.click(`#proj-${id} button`).catch(() => {}); await page.click(`#proj-${id} button`).catch(() => {}); };
+  const holdTwice = async (id) => { await goTo('projects');await page.click(`#proj-${id} button`).catch(() => {}); await page.click(`#proj-${id} button`).catch(() => {}); };
   const NORESULT = 'No result came';
   before = answers.length;
   await holdTwice('p5');
@@ -571,6 +599,7 @@ try {
   check('a Done at line on a project row goes after 10 minutes', doneShown && !/Done at/.test(await rowText('p5')), (await rowText('p5')).slice(0, 160));
 
   // Closed items show as text, without buttons.
+  await goTo('needs');
   const recent = await page.textContent('#recent');
   check('changed and desk items show as text', /changed/i.test(recent) && /at the desk/i.test(recent), recent.slice(0, 200));
   check('closed items have no buttons', (await page.$$('#recent button')).length === 0);
@@ -584,6 +613,7 @@ try {
   await put({ ...SNAP, muteUntil: clock + 3600_000 });
   await page.waitForFunction(() => /Pushes are muted/.test(document.querySelector('#muteState')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   check('a mute shows its end', /Pushes are muted until/.test(await page.textContent('#muteState')));
+  check('a mute shows under the headline too, with Resume, and as a dot on Settings', /Pushes are muted until/.test(await text(page, '#muteLineText')) && await visible(page, '#muteLineResume') && await visible(page, '#tab-settings .dotb'), await text(page, '#muteLineText'));
   await put({ ...SNAP, muteUntil: null, hold: true });
   await page.waitForFunction(() => /hold/i.test(document.querySelector('#muteState')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   check('a hold shows', /hold/i.test(await page.textContent('#muteState')));
@@ -619,6 +649,7 @@ try {
   // An answer leaves the phone as an envelope, with its own time and a counter above the last.
   await put(SNAP);
   before = answers.length;
+  await goTo('settings');
   const tapped = Date.now();
   await page.click('#muteResume');
   await lastAnswer(before + 1);
@@ -646,6 +677,7 @@ try {
 
   // A result is the page's own only when it names the answer's counter.
   await put(SNAP);
+  await goTo('sessions');
   await page.selectOption('#nudgeTarget', 'w1:p1');
   await page.fill('#nudgeText', 'Run the tests again.');
   before = answers.length;
@@ -660,6 +692,16 @@ try {
   await put({ ...SNAP, answers: [{ n: mineN, ok: true, status: 200, at: clock }] });
   await see(page, '#nudgeNote', /Delivered/);
   check('a result is matched by the answer\'s counter', untouched && /Delivered to the session/.test(await text(page, '#nudgeNote')), `untouched=${untouched} now=${await text(page, '#nudgeNote')}`);
+
+  // A push link shows Needs you from another page, with its item open; a refresh keeps the page.
+  await page.evaluate(() => { location.hash = '#item=b1'; });
+  await page.waitForFunction(() => document.querySelector('#item-b1 > button')?.getAttribute('aria-expanded') === 'true', null, { timeout: 9000 }).catch(() => {});
+  check('a push opens its item on Needs you from another page', await visible(page, '#page-needs') && (await openCards()).join() === 'item-b1', (await openCards()).join());
+  await goTo('projects');
+  const readsThen = reads();
+  await until(() => reads() >= readsThen + 2, 12_000);
+  check('a refresh does not change the page', await visible(page, '#page-projects') && !(await visible(page, '#page-needs')));
+  await goTo('needs');
 
   // Offline: the sealed laptop time is over 180 s old, though the relay heard from the laptop just now.
   const seen = Date.now() - 181_000;
@@ -716,6 +758,7 @@ try {
   await put(SNAP);
   await page.reload();
   await page.waitForSelector('#mainView:not([hidden])', { timeout: 9000 }).catch(() => {});
+  await goTo('settings');
   await page.click('.setup summary', { timeout: 5000 });
   await page.click('#unpair:has-text("Unpair this phone")', { timeout: 5000 });
   await page.waitForSelector('#pairView:not([hidden])', { timeout: 8000 }).catch(() => {});

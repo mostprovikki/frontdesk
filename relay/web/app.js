@@ -1,7 +1,7 @@
 // The phone page. It pairs with the laptop, keeps its keys in IndexedDB, opens the laptop's sealed
 // snapshots and seals its answers. The relay between them can open neither.
 import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, open, nextCounter } from './seal.js';
-import { headline, hourColours, dialogLines, openItem } from './look.js';
+import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } from './look.js';
 
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -134,9 +134,10 @@ import { headline, hourColours, dialogLines, openItem } from './look.js';
   function clearPage() {
     gen++; rendered = false;
     for (const id of ['items', 'notices', 'sessions', 'nudgeTarget', 'projects', 'waiting', 'recent']) $(id).replaceChildren();
-    for (const id of ['needCount', 'noticeCount', 'sessCount', 'projCount', 'usage', 'overNeed', 'leadText', 'overWork', 'overWorkWord', 'overRun', 'overRunWord', 'muteState', 'muteNote', 'nudgeNote', 'watchAlert']) $(id).textContent = '';
+    for (const id of ['needCount', 'noticeCount', 'sessCount', 'projCount', 'usage', 'overNeed', 'leadText', 'overWork', 'overWorkWord', 'overRun', 'overRunWord', 'muteState', 'muteNote', 'nudgeNote', 'watchAlert', 'muteLineText', 'muteLineNote']) $(id).textContent = '';
     $('nudgeText').value = '';
-    for (const id of ['noticesSect', 'recentSect', 'watchAlert']) show(id, false);
+    for (const id of ['noticesSect', 'recentSect', 'watchAlert', 'muteLine']) show(id, false);
+    renderTabs(null); showPage('needs');
     sent.clear(); projSent.clear(); projNote.clear(); agentSeqs.clear();
     disarm(); nudgeN = 0; openId = null;
   }
@@ -192,6 +193,40 @@ import { headline, hourColours, dialogLines, openItem } from './look.js';
   const resultOf = (data, n) => (data.answers || []).find((a) => a.n === n);
   let nudgeN = 0;
   const agentSeqs = new Map();
+
+  // ---- pages ---------------------------------------------------------------------------------
+  // The main view has four pages and shows one. The others are hidden, not taken out. Only a tap, a
+  // push link and a forgotten pairing change the page: a refresh never does.
+  const PAGES = ['needs', 'sessions', 'projects', 'settings'];
+  function showPage(name) {
+    for (const p of PAGES) {
+      show(`page-${p}`, p === name);
+      if (p === name) $(`tab-${p}`).setAttribute('aria-current', 'page'); else $(`tab-${p}`).removeAttribute('aria-current');
+    }
+    scrollTo(0, 0);
+  }
+  for (const p of PAGES) $(`tab-${p}`).addEventListener('click', () => showPage(p));
+
+  // Each button has one mark, a count or a dot, and its page in one line for a screen reader.
+  function renderTabs(marks) {
+    for (const p of PAGES) {
+      const { count, dot, say } = marks?.[p] || { count: 0, dot: false, say: '' };
+      const mark = $(`tab-${p}`).querySelector('.tabbar__mark');
+      mark.hidden = !count && !dot;
+      mark.replaceChildren(h('span', { class: count ? 'badge' : 'dotb', text: count ? String(count) : '' }));
+      $(`tab-${p}`).querySelector('.unseen').textContent = say ? `, ${say}` : '';
+    }
+  }
+  // The marks of the bar, and the line under the headline while pushes are off or muted.
+  function renderPages(data) {
+    const pushes = data.hold ? { state: 'off' }
+      : data.muteUntil && data.muteUntil > data.now ? { state: 'muted', until: hm(data.muteUntil) } : { state: 'on' };
+    const marks = pageMarks(data, pushes), on = pushes.state === 'on';
+    renderTabs(marks);
+    show('muteLine', !on);
+    $('muteLineText').textContent = on ? '' : `${marks.settings.say}.`;
+    if (on) $('muteLineNote').textContent = '';
+  }
 
   // ---- items ------------------------------------------------------------------------------
   const KIND = { dialog: 'Permission dialog', turn: 'Finished turn', bead: 'Handed-back bead', run: 'Failed run', note: 'From the laptop' };
@@ -289,9 +324,7 @@ import { headline, hourColours, dialogLines, openItem } from './look.js';
     return el;
   }
 
-  // Notices (a failed run, a note from the laptop) ask nothing of you: they sit apart and are not
-  // counted as needing you.
-  const isNotice = (i) => i.kind !== 'dialog' && i.kind !== 'turn' && !(i.actions || []).length;
+  // Notices sit apart from what needs you.
   function renderNotices(data) {
     const box = $('notices');
     const notices = (data.items || []).filter(isNotice);
@@ -673,7 +706,7 @@ import { headline, hourColours, dialogLines, openItem } from './look.js';
       }
       relayNow = data.now;
       renderWarnings(data); renderOverview(data); renderItems(data); renderNotices(data); renderSessions(data); renderNudge(data);
-      renderProjects(data); renderMute(data); renderRecent(data);
+      renderProjects(data); renderMute(data); renderRecent(data); renderPages(data);
       rendered = true;
       view('mainView');
     } catch {
@@ -705,10 +738,11 @@ import { headline, hourColours, dialogLines, openItem } from './look.js';
     if (next <= now) next.setDate(next.getDate() + 1);
     return Math.min(1440, Math.max(1, Math.ceil((next - now) / 60000)));
   };
-  const mute = async (body) => { if (await post(body, $('muteNote'))) setTimeout(refresh, 1500); };
+  const mute = async (body, note = $('muteNote')) => { if (await post(body, note)) setTimeout(refresh, 1500); };
   $('muteHour').addEventListener('click', () => mute({ action: 'policy.mute', minutes: 60 }));
   $('muteMorning').addEventListener('click', () => mute({ action: 'policy.mute', minutes: untilSeven() }));
   $('muteResume').addEventListener('click', () => mute({ action: 'policy.resume' }));
+  $('muteLineResume').addEventListener('click', () => mute({ action: 'policy.resume' }, $('muteLineNote')));
 
   // The phone's side of pairing, in this order and no other: the code, then the token and the
   // laptop's commitment, then this phone's keys, then its public key sent, then what the laptop
@@ -789,6 +823,7 @@ import { headline, hourColours, dialogLines, openItem } from './look.js';
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
     window.addEventListener('hashchange', () => {
       scrolled = false;
+      if (location.hash.startsWith('#item=')) showPage('needs');
       if (linkCode()) { linked = mayPair = true; $('pairCode').value = ''; }
       refresh();
     });
