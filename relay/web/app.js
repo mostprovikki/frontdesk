@@ -1,7 +1,7 @@
 // The phone page. It pairs with the laptop, keeps its keys in IndexedDB, opens the laptop's sealed
 // snapshots and seals its answers. The relay between them can open neither.
 import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, open, nextCounter } from './seal.js';
-import { headline, hourColours } from './look.js';
+import { headline, hourColours, dialogLines, openItem } from './look.js';
 
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -57,6 +57,7 @@ import { headline, hourColours } from './look.js';
     run: 'M12 8v4.5M12 16v.1M10.3 4.3 2.9 17.2A2 2 0 0 0 4.6 20.2h14.8a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z',
     note: 'M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5M9 13h6M9 16.5h4',
     calm: 'M5 12.5l4.5 4.5L19 7.5',
+    more: 'M6 9.5l6 6 6-6',
   };
   const glyph = (name, cls = 'glyph') => {
     const NS = 'http://www.w3.org/2000/svg';
@@ -137,7 +138,7 @@ import { headline, hourColours } from './look.js';
     $('nudgeText').value = '';
     for (const id of ['noticesSect', 'recentSect', 'watchAlert']) show(id, false);
     sent.clear(); projSent.clear(); projNote.clear(); agentSeqs.clear();
-    disarm(); nudgeN = 0;
+    disarm(); nudgeN = 0; openId = null;
   }
   async function forget() {
     token = ''; localStorage.removeItem(KEY);
@@ -196,22 +197,66 @@ import { headline, hourColours } from './look.js';
   const KIND = { dialog: 'Permission dialog', turn: 'Finished turn', bead: 'Handed-back bead', run: 'Failed run', note: 'From the laptop' };
   const LABEL = { 'dialog.allow': 'Allow', 'dialog.deny': 'Deny', 'bead.retry': 'Retry now', 'bead.skip': 'Skip', 'run.stop': 'Stop the run' };
 
+  // What can be tapped in a card's body is off while its answer is on its way or sent ("locked"), and
+  // for one second after the card opened by itself ("early"). The button that opens it is never off.
+  function setOff(el) {
+    const off = 'locked' in el.dataset || 'early' in el.dataset;
+    for (const b of el.querySelector('.card__body').querySelectorAll('button, textarea')) b.disabled = off;
+  }
+  function setLocked(el, on) {
+    if (on) el.dataset.locked = ''; else delete el.dataset.locked;
+    setOff(el);
+  }
+  // A second tap meant for the item that just left must not answer the one that took its place.
+  function holdOneSecond(el) {
+    el.dataset.early = '';
+    setOff(el);
+    setTimeout(() => { delete el.dataset.early; setOff(el); }, 1000);
+  }
+  const canAnswer = (el) => !('locked' in el.dataset) && !!el.querySelector('.card__body').querySelector('button');
+
+  let openId = null; // the one open item; null: none
+  function openOnly(id) {
+    openId = id;
+    for (const el of $('items').querySelectorAll(':scope > .card')) {
+      const on = el.id === `item-${id}`;
+      el.querySelector('.ask').setAttribute('aria-expanded', String(on));
+      el.querySelector('.card__body').hidden = !on;
+    }
+  }
+
   function card(item, now, target) {
     const note = h('span', { class: 't-meta note' });
     const finished = item.kind === 'bead' && !(item.actions || []).length; // done: it asks nothing
-    const body = h('div', { class: 'card__body stack' },
-      h('div', { class: 'ask' }, glyph(finished ? 'calm' : item.kind),
-        h('div', { class: 'cell' },
-          h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: item.title })),
-          h('span', { class: 'cell__l2', text: `${finished ? 'Finished bead' : KIND[item.kind] || item.kind} · ${ago(item.created, now)} ago` }))));
+    const what = [glyph(finished ? 'calm' : item.kind),
+      h('span', { class: 'cell' },
+        h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: item.title })),
+        h('span', { class: 'cell__l2', text: `${finished ? 'Finished bead' : KIND[item.kind] || item.kind} · ${ago(item.created, now)} ago` }))];
+    // An item starts closed and renderItems opens one. A notice has nothing to open: it shows its text.
+    const folds = !isNotice(item), bodyId = `body-${item.id}`;
+    const head = folds
+      ? h('button', { class: 'ask ask--opens', type: 'button', 'aria-expanded': 'false', 'aria-controls': bodyId }, ...what, glyph('more', 'row__chev'))
+      : h('div', { class: 'ask' }, ...what);
+    const body = h('div', { class: 'card__body stack', id: bodyId });
+    body.hidden = folds;
     if (item.detail) {
       body.append(item.kind === 'dialog'
-        ? h('pre', { class: 'snippet', text: item.detail })
+        ? h('pre', { class: 'snippet' }, ...dialogLines(item.detail).map((l) => (l.rule
+          ? h('span', { class: 'snippet__rule', 'aria-hidden': 'true' })
+          : h('span', { class: 'snippet__l', text: l.text }))))
         : h('p', { class: 't-body detail', text: item.detail }));
     }
-    const el = h('div', { class: 'card' + (item.id === target ? ' item--target' : ''), id: `item-${item.id}` }, body);
-    const lock = () => { for (const b of el.querySelectorAll('button, textarea')) b.disabled = true; };
-    const unlock = () => { for (const b of el.querySelectorAll('button, textarea')) b.disabled = false; };
+    const el = h('article', { class: 'card' + (item.id === target ? ' item--target' : ''), id: `item-${item.id}` }, head, body);
+    const lock = () => setLocked(el, true);
+    const unlock = () => setLocked(el, false);
+    if (folds) {
+      head.addEventListener('click', () => {
+        // The item above may close: the line that was tapped stays under the finger.
+        const top = head.getBoundingClientRect().top;
+        openOnly(item.id);
+        scrollBy(0, head.getBoundingClientRect().top - top);
+      });
+    }
 
     if (item.kind === 'turn' && item.actions.includes('session.reply')) {
       const box = h('textarea', { maxlength: '2000', placeholder: 'Your reply to this session', 'aria-label': 'Reply' });
@@ -256,6 +301,40 @@ import { headline, hourColours } from './look.js';
     box.replaceChildren(...notices.map((item) => keep.get(`item-${item.id}`) || card(item, data.now, '')));
   }
 
+  // Puts the cards in the box in this order and moves only those that must move: an element that is
+  // taken out and put back loses the focus, and with it the keyboard.
+  function place(box, cards) {
+    const had = document.activeElement;
+    for (const el of [...box.children]) if (!cards.includes(el)) el.remove();
+    let at = box.firstElementChild;
+    for (const el of cards) {
+      if (el === at) at = at.nextElementSibling; else box.insertBefore(el, at);
+    }
+    if (had && had !== document.activeElement && box.contains(had)) had.focus({ preventScroll: true });
+  }
+
+  // One item is open: the push target (once for each link), else the open one, else the first. When
+  // an answer is done and its item left, it is the next one that can be answered. While a reply box
+  // holds text nothing opens by itself.
+  function chooseOpen(data, items, target, was) {
+    const linked = !scrolled && items.some((i) => i.id === target);
+    let id = openItem(items, linked ? target : '', openId);
+    if (id !== openId && !linked) {
+      const cards = [...$('items').querySelectorAll(':scope > .card')];
+      if (rendered && [$('nudgeText'), ...$('items').querySelectorAll('textarea')].some((box) => box.value)) id = null;
+      else if (sent.has(openId) && (sent.get(openId).done || resultOf(data, sent.get(openId).n)?.ok)) {
+        const after = was.slice(was.indexOf(`item-${openId}`) + 1);
+        const can = cards.filter(canAnswer);
+        const next = can.find((el) => after.includes(el.id)) || can[0];
+        if (next) id = next.id.slice('item-'.length);
+      }
+    }
+    const changed = id !== openId;
+    openOnly(id);
+    if (changed && id && rendered) holdOneSecond($(`item-${id}`));
+    if (linked) { scrolled = true; setTimeout(() => $(`item-${target}`)?.scrollIntoView({ block: 'start' }), 50); }
+  }
+
   // Cards are kept by id between refreshes, so a reply being typed is not lost.
   function renderItems(data) {
     const box = $('items');
@@ -266,11 +345,13 @@ import { headline, hourColours } from './look.js';
       const el = $(`item-${id}`);
       if (!el) continue;
       el.querySelector('.note').textContent = NO_RESULT;
-      for (const b of el.querySelectorAll('button, textarea')) b.disabled = false;
+      setLocked(el, false);
     }
     const items = (data.items || []).filter((i) => !isNotice(i));
     $('needCount').textContent = items.length ? String(items.length) : '';
+    box.classList.toggle('items--some', items.length > 0);
     if (!items.length) {
+      openId = null;
       const working = (data.agents || []).filter((a) => a.status === 'working').length;
       box.replaceChildren(blank('Nothing needs you', working
         ? `${working} session${working === 1 ? ' is' : 's are'} working. A push arrives when one of them needs you.`
@@ -279,8 +360,7 @@ import { headline, hourColours } from './look.js';
     }
     const target = decodeURIComponent((location.hash.match(/item=([^&]+)/) || [])[1] || '');
     const keep = new Map([...box.querySelectorAll(':scope > .card')].map((c) => [c.id, c]));
-    const next = items.map((item) => keep.get(`item-${item.id}`) || card(item, data.now, target));
-    box.replaceChildren(...next);
+    place(box, items.map((item) => keep.get(`item-${item.id}`) || card(item, data.now, target)));
     // An answer the broker refused unlocks its card and says why; one it carried out says so.
     for (const [id, s] of sent) {
       const r = resultOf(data, s.n);
@@ -289,11 +369,10 @@ import { headline, hourColours } from './look.js';
       const note = el.querySelector('.note');
       if (r.ok) { note.textContent = `Done at ${hm(r.at)}.`; s.text = note.textContent; s.done = true; continue; }
       note.textContent = `Not done: ${localTimes(r.error, data.now) || `the laptop answered ${r.status}`}.`;
-      for (const b of el.querySelectorAll('button, textarea')) b.disabled = false;
+      setLocked(el, false);
       sent.delete(id);
     }
-    const t = target && $(`item-${target}`);
-    if (t && !scrolled) { scrolled = true; setTimeout(() => t.scrollIntoView({ block: 'center' }), 50); }
+    chooseOpen(data, items, target, [...keep.keys()]);
   }
 
   // ---- sessions, projects, nudge -----------------------------------------------------------

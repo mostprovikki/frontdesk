@@ -36,8 +36,8 @@ let clock = Date.now();
 const pageServer = http.createServer((req, res) => {
   const name = new URL(req.url, 'http://page').pathname;
   pageLog.push(name);
-  const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/seal.js': 'seal.js', '/system.css': 'system.css', '/icon.png': 'icon.png' };
-  const types = { 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'seal.js': 'text/javascript; charset=utf-8', 'system.css': 'text/css; charset=utf-8', 'icon.png': 'image/png' };
+  const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/look.js': 'look.js', '/seal.js': 'seal.js', '/system.css': 'system.css', '/icon.png': 'icon.png' };
+  const types = { 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'look.js': 'text/javascript; charset=utf-8', 'seal.js': 'text/javascript; charset=utf-8', 'system.css': 'text/css; charset=utf-8', 'icon.png': 'image/png' };
   if (name === '/settings.json') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ relay: B })); }
   if (!files[name]) { res.writeHead(404); return res.end('not found'); }
   let body = fs.readFileSync(path.join(ROOT, 'relay/web', files[name]), files[name] === 'icon.png' ? null : 'utf8');
@@ -195,6 +195,12 @@ const tapPair = async (pg) => {
   await pg.waitForSelector('#lettersView:not([hidden])', { timeout: 8000 });
 };
 const buttons = (sel) => page.$$eval(`${sel} button`, (bs) => bs.map((b) => b.textContent.trim()));
+// One item is open, the others are a line each: opens this one, unless it is open.
+const openCard = async (id) => {
+  const head = `#item-${id} > button`;
+  if ((await page.getAttribute(head, 'aria-expanded', { timeout: 5000 }).catch(() => null)) !== 'true') await page.click(head, { timeout: 5000 }).catch(() => {});
+};
+const openCards = () => page.$$eval('#items > .card', (cs) => cs.filter((c) => c.querySelector('.card__body').checkVisibility()).map((c) => c.id));
 
 // The built page, as page.sh writes it, on a host that lets the phone keep every file for a year.
 async function builds() {
@@ -386,8 +392,12 @@ try {
 
   // A dialog: its block in a mono block, Allow and Deny at thumb size.
   check('the dialog block shows in a mono block', /Create file[\s\S]*3\. No/.test(await page.textContent('#item-d1 .snippet').catch(() => '')));
-  check('a dialog offers Allow and Deny', JSON.stringify(await buttons('#item-d1')) === JSON.stringify(['Allow', 'Deny']), JSON.stringify(await buttons('#item-d1')));
-  const heights = await page.$$eval('#item-d1 button', (bs) => bs.map((b) => b.getBoundingClientRect().height));
+  check('the first item is open and the others are closed', (await openCards()).join() === 'item-d1', (await openCards()).join());
+  const block = await page.$eval('#item-d1 .snippet', (e) => ({ high: e.clientHeight, all: e.scrollHeight, rules: e.querySelectorAll('.snippet__rule').length })).catch(() => ({}));
+  check('the dialog text shows whole, with its two drawn lines as thin lines', block.high > 0 && block.all <= block.high && block.rules === 2, JSON.stringify(block));
+  await openCard('d1');
+  check('a dialog offers Allow and Deny', JSON.stringify(await buttons('#item-d1 .card__body')) === JSON.stringify(['Allow', 'Deny']), JSON.stringify(await buttons('#item-d1 .card__body')));
+  const heights = await page.$$eval('#item-d1 .card__body button',(bs) => bs.map((b) => b.getBoundingClientRect().height));
   check('Allow and Deny are at least 44px tall', heights.length === 2 && heights.every((x) => x >= 44), heights.join(','));
   check('one primary button per card', (await page.$$eval('#items .card', (cs) => cs.every((c) => c.querySelectorAll('.btn--primary').length <= 1))));
 
@@ -396,12 +406,14 @@ try {
   const allow = await lastAnswer(1);
   check('Allow posts { id, action, code } and nothing else', JSON.stringify(allow) === JSON.stringify({ id: 'd1', action: 'dialog.allow', code: code('a') }), JSON.stringify(allow));
   await page.waitForFunction(() => /Sent at/.test(document.querySelector('#item-d1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
-  check('the card says it was sent, and its buttons are off', /Sent at/.test(await page.textContent('#item-d1')) && (await page.$$eval('#item-d1 button', (bs) => bs.every((b) => b.disabled))));
+  check('the card says it was sent, and its buttons are off', /Sent at/.test(await page.textContent('#item-d1')) && (await page.$$eval('#item-d1 .card__body button', (bs) => bs.length > 0 && bs.every((b) => b.disabled))));
 
   // A finished turn: its text, a reply box and Send.
   check('a turn shows its text', /Which number do you prefer\?/.test(await page.textContent('#item-t1')));
   check('a turn has a reply box', await page.$('#item-t1 textarea') !== null);
-  await page.fill('#item-t1 textarea', 'The second, "2" $(not a command) 🚀');
+  await openCard('t1');
+  check('a tap opens an item and closes the one that was open', (await openCards()).join() === 'item-t1', (await openCards()).join());
+  await page.fill('#item-t1 textarea','The second, "2" $(not a command) 🚀');
   await page.click('#item-t1 button:has-text("Send")');
   const reply = await lastAnswer(2);
   check('Send posts session.reply with the text', reply && reply.action === 'session.reply' && reply.id === 't1' && reply.code === code('b') && reply.text === 'The second, "2" $(not a command) 🚀', JSON.stringify(reply));
@@ -414,10 +426,10 @@ try {
     /Not done: the session is working/.test(await page.textContent('#item-t1')) && !(await page.$eval('#item-t1 textarea', (e) => e.disabled)));
 
   // Beads and runs.
-  const bb = await buttons('#item-b1');
+  const bb = await buttons('#item-b1 .card__body');
   check('a bead offers Retry and Skip', bb.some((t) => /^Retry/.test(t)) && bb.some((t) => /^Skip/.test(t)), JSON.stringify(bb));
   check('a failed run is a notice without buttons', (await buttons('#item-r1')).length === 0 && /Run failed/.test(await page.textContent('#item-r1')));
-  check('a view-only item has no buttons', (await buttons('#item-v1')).length === 0);
+  check('a view-only item has no buttons but the one that opens it', (await page.$('#item-v1 .card__body')) !== null && (await buttons('#item-v1 .card__body')).length === 0);
   check('notices sit apart and are not counted as needing you',
     (await page.textContent('#needCount')).trim() === '4' && (await page.$('#notices #item-r1')) !== null && (await page.$('#items #item-r1')) === null);
 
@@ -510,7 +522,8 @@ try {
 
   // A refusal names LaunchBox's time in UTC; the page shows it in the phone's own time, like the row.
   before = answers.length;
-  await page.click('#item-b1 button').catch(() => {});
+  await openCard('b1');
+  await page.click('#item-b1 .card__body button').catch(() => {});
   const retried = await lastAnswer(before + 1);
   check('Retry now posts bead.retry for the card', retried && retried.action === 'bead.retry' && retried.id === 'b1', JSON.stringify(retried));
   await page.waitForFunction(() => /Sent at/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
@@ -536,14 +549,15 @@ try {
     offBefore && (await page.$eval('#proj-p5 button', (e) => !e.disabled).catch(() => false)) && (await rowText('p5')).includes(NORESULT), (await rowText('p5')).slice(0, 160));
 
   before = answers.length;
-  await page.click('#item-b1 button:has-text("Skip")').catch(() => {});
+  await openCard('b1');
+  await page.click('#item-b1 .card__body button:has-text("Skip")').catch(() => {});
   await lastAnswer(before + 1);
   await page.waitForFunction(() => /Sent at/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
-  const cardOff = await page.$$eval('#item-b1 button', (bs) => bs.length > 0 && bs.every((b) => b.disabled));
+  const cardOff = await page.$$eval('#item-b1 .card__body button',(bs) => bs.length > 0 && bs.every((b) => b.disabled));
   await jump();
   await page.waitForFunction(() => /No result came/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 9000 }).catch(() => {});
   check('a sent card with no result works again after 10 minutes',
-    cardOff && (await page.$$eval('#item-b1 button', (bs) => bs.length > 0 && bs.every((b) => !b.disabled))) && /No result came/.test(await page.textContent('#item-b1')), (await page.textContent('#item-b1')).slice(-120));
+    cardOff && (await page.$$eval('#item-b1 .card__body button',(bs) => bs.length > 0 && bs.every((b) => !b.disabled))) && /No result came/.test(await page.textContent('#item-b1')), (await page.textContent('#item-b1')).slice(-120));
 
   before = answers.length;
   await holdTwice('p5');

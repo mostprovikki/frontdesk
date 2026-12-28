@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { headline, hourColours } from '../relay/web/look.js';
+import { headline, hourColours, dialogLines, openItem } from '../relay/web/look.js';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const html = read('relay/web/index.html');
@@ -225,4 +225,242 @@ test('the cards are painted for the hour of the phone, with each report and each
   const change = /const theme = \(\) => \{([\s\S]*?)\n  \};/.exec(app)?.[1] ?? '';
   assert.match(change, /dataset\.theme = [\s\S]*paintCards\(\);/, 'a new theme paints them, after it is set');
   assert.match(html, /\.over__t \{[^}]*background: var\(--b, [^}]*color: var\(--f, /, 'the card shows the two colours');
+});
+
+// The items part of app.js, run on a small DOM: only what that part uses. Like a browser, it takes
+// the focus away from an element that leaves the page, also when it is put back at once.
+class El {
+  constructor(doc, tag) { Object.assign(this, { doc, tag, attrs: {}, dataset: {}, childNodes: [], parent: null, on: {}, own: '', value: '', disabled: false, className: '' }); }
+  get id() { return this.attrs.id ?? ''; }
+  get hidden() { return 'hidden' in this.attrs; }
+  set hidden(v) { if (v) this.attrs.hidden = ''; else delete this.attrs.hidden; }
+  get classList() {
+    return { toggle: (c, on) => { const all = new Set(this.className.split(' ').filter(Boolean)); if (on) all.add(c); else all.delete(c); this.className = [...all].join(' '); } };
+  }
+  get children() { return this.childNodes.filter((k) => k instanceof El); }
+  get firstElementChild() { return this.children[0] ?? null; }
+  get nextElementSibling() { const all = this.parent.children; return all[all.indexOf(this) + 1] ?? null; }
+  get textContent() { return this.own + this.childNodes.map((k) => k.textContent ?? k).join(''); }
+  set textContent(v) { this.replaceChildren(); this.own = String(v); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  contains(el) { for (let e = el; e; e = e.parent) if (e === this) return true; return false; }
+  remove() {
+    if (!this.parent) return;
+    if (this.contains(this.doc.activeElement)) this.doc.activeElement = null;
+    this.parent.childNodes = this.parent.childNodes.filter((k) => k !== this); this.parent = null;
+  }
+  insertBefore(el, at) {
+    if (el instanceof El) { el.remove(); el.parent = this; }
+    this.childNodes.splice(at ? this.childNodes.indexOf(at) : this.childNodes.length, 0, el);
+  }
+  append(...kids) { for (const k of kids) this.insertBefore(k, null); }
+  replaceChildren(...kids) { for (const k of this.children) k.remove(); this.childNodes = []; this.own = ''; this.append(...kids); }
+  all() { return this.children.flatMap((k) => [k, ...k.all()]); }
+  querySelectorAll(q) {
+    if (q.startsWith(':scope > .')) return this.children.filter((k) => k.className.split(' ').includes(q.slice(10)));
+    const parts = q.split(',').map((x) => x.trim());
+    for (const x of parts) assert.match(x, /^\.?[\w-]+$/, `the small DOM knows the selector ${x}`);
+    return this.all().filter((k) => parts.some((x) => (x[0] === '.' ? k.className.split(' ').includes(x.slice(1)) : k.tag === x)));
+  }
+  querySelector(q) { return this.querySelectorAll(q)[0] ?? null; }
+  addEventListener(type, run) { this.on[type] = run; }
+  click() { return this.disabled ? undefined : this.on.click?.(); }
+  focus() { this.doc.activeElement = this; }
+  getBoundingClientRect() { return { top: 0 }; }
+  scrollIntoView() { this.doc.shown.push(this.id); }
+}
+function itemsPage({ hash = '', answer = async () => 7 } = {}) {
+  const doc = { activeElement: null, shown: [], createElement: (tag) => new El(doc, tag) };
+  const root = new El(doc, 'main');
+  for (const id of ['items', 'needCount', 'nudgeText']) { const el = new El(doc, 'div'); el.setAttribute('id', id); root.append(el); }
+  const $ = (id) => root.all().find((e) => e.id === id) ?? null;
+  const helper = /\n  const h = \(tag[\s\S]*?\n  \};\n/.exec(app)?.[0];
+  const part = /\n  \/\/ -{4} items -+\n([\s\S]*?)\n  \/\/ -{4} sessions/.exec(app)?.[1];
+  assert.ok(helper && part, 'app.js has h() and its items part');
+  const timers = [], sent = new Map(), posted = [], location = { hash };
+  const page = new Function('$', 'document', 'location', 'sent', 'post', 'setTimeout', 'dialogLines', 'openItem', `
+    ${helper}
+    const ANSWER_LIFE = 600000, NO_RESULT = 'No result came', relayNow = 1000, scrollBy = () => {};
+    const ago = () => '1 min', hm = () => '10:00', localTimes = (t) => t;
+    const glyph = () => h('span'), blank = (title) => h('div', { class: 'blank', text: title });
+    const resultOf = (data, n) => (data.answers || []).find((a) => a.n === n);
+    let scrolled = false, rendered = false;
+    ${part}
+    return { card, render(data) { renderItems(data); rendered = true; }, link(hash) { location.hash = hash; scrolled = false; } };`)(
+    $, doc, location, sent, (body) => { posted.push(body); return answer(body); }, (run, ms) => timers.push({ run, ms }), dialogLines, openItem);
+  const items = () => $('items').querySelectorAll(':scope > .card');
+  const head = (id) => $(`item-${id}`).children.find((k) => k.tag === 'button');
+  const body = (id) => $(`item-${id}`).querySelector('.card__body');
+  return {
+    $, doc, posted, items, head, body, link: page.link, card: page.card,
+    render: (list, more = {}) => page.render({ now: 1000, items: list, ...more }),
+    // The ids that are open. The button and the body must always say the same.
+    open: () => items().map((el) => el.id.slice(5)).filter((id) => {
+      assert.equal(head(id).getAttribute('aria-expanded'), String(!body(id).hidden), `${id}: the button and the body agree`);
+      return !body(id).hidden;
+    }),
+    off: (id) => body(id).querySelectorAll('button').map((b) => b.disabled),
+    tap: (id) => body(id).querySelector('button').click(),
+    pass: (ms) => { for (const t of timers.splice(0)) if (t.ms <= ms) t.run(); else timers.push(t); },
+  };
+}
+const ask = (id, more = {}) => ({ id, kind: 'dialog', title: `Question ${id}`, detail: 'Go?', actions: ['dialog.allow', 'dialog.deny'], code: 'c', created: 0, ...more });
+const turn = (id) => ask(id, { kind: 'turn', actions: ['session.reply'] });
+const [A, B, C] = ['a', 'b', 'c'].map((id) => ask(id));
+const DONE = { answers: [{ n: 7, ok: true, at: 1 }] };
+
+test('the push target is open even when another item is first', () => {
+  const p = itemsPage({ hash: '#item=b' });
+  p.render([A, B, C]);
+  assert.deepEqual(p.open(), ['b']);
+  assert.deepEqual(p.off('b'), [false, false], 'a first look can be answered at once');
+  p.pass(100);
+  assert.deepEqual(p.doc.shown, ['item-b'], 'it is brought into view');
+  p.head('c').click();
+  p.render([A, B, C]);
+  assert.deepEqual(p.open(), ['c'], 'the link is used once: then the owner chooses');
+  p.link('#item=a');
+  p.render([A, B, C]);
+  assert.deepEqual(p.open(), ['a'], 'another push opens its own item');
+});
+
+test('each item is an article with a button and a body, and one is open', () => {
+  const p = itemsPage();
+  p.render([A, turn('b'), ask('v', { actions: [] })]);
+  assert.deepEqual(p.items().map((el) => [el.tag, el.id]), [['article', 'item-a'], ['article', 'item-b'], ['article', 'item-v']]);
+  assert.deepEqual(p.open(), ['a'], 'with no link and no choice it is the first');
+  for (const id of ['a', 'b', 'v']) {
+    assert.ok(p.$(`item-${id}`).querySelectorAll('.btn--primary').length <= 1, 'one primary button at most');
+    assert.equal(p.$(p.head(id).getAttribute('aria-controls')), p.body(id), 'the button names its body');
+  }
+  p.head('b').click();
+  assert.deepEqual(p.open(), ['b']);
+  p.head('b').click();
+  assert.deepEqual(p.open(), ['b'], 'a tap on the open one leaves it open');
+  assert.match(html, /<div id="items"[^>]*role="group"/, 'they are one group');
+});
+
+test('a refresh keeps the open item, the typed reply and the focus', () => {
+  const p = itemsPage();
+  p.render([A, turn('t'), C]);
+  p.head('t').click();
+  const el = p.$('item-t'), box = el.querySelector('textarea');
+  box.value = 'half a rep'; box.focus();
+  p.render([ask('new'), turn('t'), C, ask('late')]);
+  assert.equal(p.$('item-t'), el, 'the same element');
+  assert.deepEqual([p.open(), box.value, p.doc.activeElement === box], [['t'], 'half a rep', true]);
+  assert.deepEqual(p.items().map((x) => x.id), ['item-new', 'item-t', 'item-c', 'item-late'], 'in the order of the report');
+  p.render([C, turn('t')]);
+  assert.deepEqual([p.items().map((x) => x.id), p.doc.activeElement === box], [['item-c', 'item-t'], true], 'also when the order changes');
+});
+
+test('when an answer is done and its item leaves, the next one that can be answered opens, off for one second', async () => {
+  const p = itemsPage(), view = ask('v', { actions: [] });
+  p.render([A, B, view, C]);
+  p.head('b').click();
+  await p.tap('b');
+  p.render([A, B, view, C], DONE);
+  assert.deepEqual(p.open(), ['b'], 'it stays while its item is in the list');
+  assert.match(p.body('b').textContent, /Done at/);
+  p.render([A, view, C], DONE);
+  assert.deepEqual(p.open(), ['c'], 'not the first, and not one that only shows');
+  assert.deepEqual(p.off('c'), [true, true]);
+  p.tap('c');
+  p.render([A, view, C]);
+  assert.deepEqual([p.posted.length, p.off('c')], [1, [true, true]], 'a second tap answers nothing, also after a refresh');
+  p.pass(999);
+  assert.deepEqual(p.off('c'), [true, true]);
+  p.pass(1000);
+  assert.deepEqual(p.off('c'), [false, false]);
+  await p.tap('c');
+  assert.deepEqual(p.posted.map((x) => x.id), ['b', 'c']);
+});
+
+test('an item that opens because another was answered at the desk is off for one second too', () => {
+  const p = itemsPage();
+  p.render([A, B, C]);
+  p.render([B, C]);
+  assert.deepEqual([p.open(), p.off('b')], [['b'], [true, true]]);
+  p.pass(1000);
+  assert.deepEqual(p.off('b'), [false, false]);
+});
+
+test('an answer on its way is not opened as the next, and its buttons stay off after the second', async () => {
+  let arrive;
+  const p = itemsPage({ answer: (body) => (body.id === 'b' ? new Promise((r) => { arrive = r; }) : Promise.resolve(7)) });
+  p.render([A, B, C]);
+  p.head('b').click();
+  const going = p.tap('b');
+  p.head('a').click();
+  await p.tap('a');
+  p.render([B, C], DONE);
+  assert.deepEqual(p.open(), ['c'], 'b was answered already');
+  p.render([B]);
+  assert.deepEqual(p.open(), ['b']);
+  p.pass(1000);
+  assert.deepEqual(p.off('b'), [true, true]);
+  arrive(8);
+  await going;
+});
+
+test('nothing opens by itself while a reply box holds text', async () => {
+  for (const where of ['a closed item', 'the nudge']) {
+    const p = itemsPage();
+    p.render([A, turn('t'), C]);
+    const box = where === 'the nudge' ? p.$('nudgeText') : p.$('item-t').querySelector('textarea');
+    box.value = 'half a rep';
+    await p.tap('a');
+    p.render([turn('t'), C], DONE);
+    assert.deepEqual(p.open(), [], where);
+    p.head('c').click();
+    assert.deepEqual([p.open(), p.off('c')], [['c'], [false, false]], 'the owner can open one');
+    p.render([turn('t')]);
+    assert.deepEqual(p.open(), [], where);
+    box.value = '';
+    p.render([turn('t')]);
+    assert.deepEqual(p.open(), ['t'], `${where}: with the box empty one opens again`);
+  }
+});
+
+test('an answer that failed or got no result keeps its item open with its note', async () => {
+  const p = itemsPage();
+  p.render([A, B, C]);
+  p.head('b').click();
+  await p.tap('b');
+  p.render([A, B, C]);
+  assert.deepEqual([p.open(), p.off('b')], [['b'], [true, true]], 'on its way');
+  assert.equal(p.head('b').disabled, false, 'the button that opens it is never off');
+  p.render([A, B, C], { answers: [{ n: 7, ok: false, error: 'the dialog changed' }] });
+  assert.deepEqual([p.open(), p.off('b')], [['b'], [false, false]]);
+  assert.match(p.body('b').textContent, /Not done: the dialog changed\./);
+  await p.tap('b');
+  p.render([A, B, C], { now: 700_000 });
+  assert.deepEqual([p.open(), p.off('b')], [['b'], [false, false]]);
+  assert.match(p.body('b').textContent, /No result came/);
+});
+
+test('the dialog text is shown whole, a drawn line as a thin line', () => {
+  const p = itemsPage();
+  p.render([ask('a', { detail: ' Create file\n────────────\n <b>1</b> & more\n\n 3. No' })]);
+  const lines = p.body('a').querySelector('.snippet').children;
+  assert.deepEqual(lines.map((l) => (l.className === 'snippet__rule' ? '---' : l.textContent)), [' Create file', '---', ' <b>1</b> & more', '', ' 3. No']);
+  assert.doesNotMatch(app, /innerHTML|insertAdjacentHTML|outerHTML/, 'text goes in with textContent only');
+  assert.doesNotMatch(/\.snippet \{([^}]*)\}/.exec(html)[1], /max-height|overflow/, 'no scroll box inside the card');
+});
+
+test('with no item the list says that nothing needs you', () => {
+  const p = itemsPage();
+  p.render([A]);
+  p.render([]);
+  assert.equal(p.$('items').textContent, 'Nothing needs you');
+  p.render([B]);
+  assert.deepEqual([p.items().length, p.$('items').children.length, p.open()], [1, 1, ['b']]);
+});
+
+test('a notice shows its text and has no button', () => {
+  const el = itemsPage().card(ask('r', { kind: 'run', detail: 'status: timeout', actions: [] }), 1000, '');
+  assert.equal(el.querySelectorAll('button').length, 0);
+  assert.equal(el.querySelector('.card__body').hidden, false);
+  assert.match(el.textContent, /Question r[\s\S]*status: timeout/);
 });
