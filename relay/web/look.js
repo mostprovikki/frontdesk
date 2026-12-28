@@ -7,28 +7,28 @@ export const headline = (n) => (n === 0 ? 'Nothing needs you' : n === 1 ? '1 thi
 // A notice (a failed run, a note from the laptop) asks nothing of the owner, so it is not counted.
 export const isNotice = (i) => i.kind !== 'dialog' && i.kind !== 'turn' && !(i.actions || []).length;
 
+// The first word of the page while it loads.
+export const greeting = (hour) => (hour < 5 || hour >= 18 ? 'Good evening' : hour < 12 ? 'Good morning' : 'Good afternoon');
+
 // What the bar says about each page: { count, dot, say }. count: a number to show, 0 for none. dot:
-// something there is not as it should be. say: the page in one line, also for a screen reader.
+// something there is not as it should be. say: what the page holds, for a wide screen and for a
+// screen reader, so nothing hides behind a name.
 // pushes: { state: 'on' | 'muted' | 'off', until: the end of a mute, as text }.
 export function pageMarks(data, pushes) {
   const need = (data.items || []).filter((i) => !isNotice(i)).length;
   const agents = data.agents || [], projects = data.projects || [];
-  const working = agents.filter((a) => a.status === 'working').length;
-  const wrong = projects.filter((p) => p.state === 'error');
-  const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const having = (list, ...is) => list.filter((x) => is.includes(x.status)).length;
+  const working = having(agents, 'working'), blocked = having(agents, 'blocked'), free = having(agents, 'idle', 'done');
+  const wrong = projects.filter((p) => p.state === 'error').length, held = projects.filter((p) => p.heldAt).length;
+  const some = (...parts) => parts.filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(' · ');
   return {
-    needs: { count: need, dot: false, say: headline(need) },
-    sessions: { count: 0, dot: false, say: agents.length ? `${working} of ${many(agents.length, 'session')} working` : 'No session' },
+    needs: { count: need, dot: false, say: some([need, 'open']) || 'nothing now' },
+    sessions: { count: 0, dot: false, say: some([working, 'working'], [blocked, 'blocked'], [free, 'free']) || 'none' },
     projects: {
-      count: 0, dot: wrong.length > 0,
-      say: wrong.length === 1 ? `${wrong[0].name} has an error`
-        : wrong.length ? `${wrong.length} projects have an error`
-          : projects.length ? many(projects.length, 'project') : 'No project',
+      count: 0, dot: wrong > 0,
+      say: data.launchbox === 'down' ? 'not reachable' : some([wrong, 'with an error'], [held, 'held']) || (projects.length ? 'all fine' : 'none'),
     },
-    settings: {
-      count: 0, dot: pushes.state !== 'on',
-      say: pushes.state === 'muted' ? `Pushes are muted until ${pushes.until}` : `Pushes are ${pushes.state}`,
-    },
+    settings: { count: 0, dot: pushes.state !== 'on', say: pushes.state === 'muted' ? `pushes muted until ${pushes.until}` : `pushes ${pushes.state}` },
   };
 }
 

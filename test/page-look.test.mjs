@@ -232,7 +232,7 @@ test('the cards are painted for the hour of the phone, with each report and each
 // The items part of app.js, run on a small DOM: only what that part uses. Like a browser, it takes
 // the focus away from an element that leaves the page, also when it is put back at once.
 class El {
-  constructor(doc, tag) { Object.assign(this, { doc, tag, attrs: {}, dataset: {}, childNodes: [], parent: null, on: {}, own: '', value: '', disabled: false, className: '' }); }
+  constructor(doc, tag) { Object.assign(this, { doc, tag, attrs: {}, dataset: {}, childNodes: [], parent: null, on: {}, style: { set: {}, setProperty(k, v) { this.set[k] = v; } }, own: '', value: '', disabled: false, className: '' }); }
   get id() { return this.attrs.id ?? ''; }
   get hidden() { return 'hidden' in this.attrs; }
   set hidden(v) { if (v) this.attrs.hidden = ''; else delete this.attrs.hidden; }
@@ -271,32 +271,35 @@ class El {
   click() { return this.disabled ? undefined : this.on.click?.(); }
   focus() { this.doc.activeElement = this; }
   getBoundingClientRect() { return { top: 0 }; }
-  scrollIntoView() { this.doc.shown.push(this.id); }
+  scrollIntoView() { this.doc.shown.push(this.id || this.parent.id); }
 }
-function itemsPage({ hash = '', answer = async () => 7 } = {}) {
+function itemsPage({ hash = '', answer = async () => 7, wideNow = false } = {}) {
+  const wide = { matches: wideNow, addEventListener(type, run) { this.turned = run; } };
   const doc = { activeElement: null, shown: [], createElement: (tag) => new El(doc, tag) };
   const root = new El(doc, 'main');
-  for (const id of ['items', 'needCount', 'nudgeText']) { const el = new El(doc, 'div'); el.setAttribute('id', id); root.append(el); }
+  for (const id of ['items', 'needCount', 'nudgeText', 'notices', 'noticeCount', 'noticesSect']) { const el = new El(doc, 'div'); el.setAttribute('id', id); root.append(el); }
   const $ = (id) => root.all().find((e) => e.id === id) ?? null;
   const helper = /\n  const h = \(tag[\s\S]*?\n  \};\n/.exec(app)?.[0];
   const part = /\n  \/\/ -{4} items -+\n([\s\S]*?)\n  \/\/ -{4} sessions/.exec(app)?.[1];
   assert.ok(helper && part, 'app.js has h() and its items part');
   const timers = [], sent = new Map(), posted = [], location = { hash };
-  const page = new Function('$', 'document', 'location', 'sent', 'post', 'setTimeout', 'dialogLines', 'openItem', 'isNotice', `
+  const page = new Function('$', 'document', 'location', 'sent', 'post', 'setTimeout', 'dialogLines', 'openItem', 'isNotice', 'wide', `
     ${helper}
     const ANSWER_LIFE = 600000, NO_RESULT = 'No result came', relayNow = 1000, scrollBy = () => {};
+    const show = (id, on) => { $(id).hidden = !on; };
     const ago = () => '1 min', hm = () => '10:00', localTimes = (t) => t;
     const glyph = () => h('span'), blank = (title) => h('div', { class: 'blank', text: title });
     const resultOf = (data, n) => (data.answers || []).find((a) => a.n === n);
     let scrolled = false, rendered = false;
     ${part}
-    return { card, render(data) { renderItems(data); rendered = true; }, link(hash) { location.hash = hash; scrolled = false; } };`)(
-    $, doc, location, sent, (body) => { posted.push(body); return answer(body); }, (run, ms) => timers.push({ run, ms }), dialogLines, openItem, isNotice);
+    return { card, renderNotices, render(data) { renderItems(data); rendered = true; }, link(hash) { location.hash = hash; scrolled = false; } };`)(
+    $, doc, location, sent, (body) => { posted.push(body); return answer(body); }, (run, ms) => timers.push({ run, ms }), dialogLines, openItem, isNotice, wide);
   const items = () => $('items').querySelectorAll(':scope > .card');
   const head = (id) => $(`item-${id}`).children.find((k) => k.tag === 'button');
   const body = (id) => $(`item-${id}`).querySelector('.card__body');
   return {
-    $, doc, posted, items, head, body, link: page.link, card: page.card,
+    $, doc, posted, items, head, body, link: page.link, notices: page.renderNotices,
+    turn: (on) => { wide.matches = on; wide.turned(); },
     render: (list, more = {}) => page.render({ now: 1000, items: list, ...more }),
     // The ids that are open. The button and the body must always say the same.
     open: () => items().map((el) => el.id.slice(5)).filter((id) => {
@@ -340,7 +343,12 @@ test('each item is an article with a button and a body, and one is open', () => 
   p.head('b').click();
   assert.deepEqual(p.open(), ['b']);
   p.head('b').click();
-  assert.deepEqual(p.open(), ['b'], 'a tap on the open one leaves it open');
+  assert.deepEqual(p.open(), [], 'a tap on the open one closes it');
+  p.render([A, turn('b'), ask('v', { actions: [] }), C]);
+  assert.deepEqual(p.open(), [], 'and a refresh does not open one again');
+  p.link('#item=c');
+  p.render([A, turn('b'), C]);
+  assert.deepEqual(p.open(), ['c'], 'a push does');
   assert.match(html, /<div id="items"[^>]*role="group"/, 'they are one group');
 });
 
@@ -462,16 +470,86 @@ test('with no item the list says that nothing needs you', () => {
   const p = itemsPage();
   p.render([A]);
   p.render([]);
-  assert.equal(p.$('items').textContent, 'Nothing needs you');
+  assert.equal(p.$('items').textContent, 'You are done here');
   p.render([B]);
   assert.deepEqual([p.items().length, p.$('items').children.length, p.open()], [1, 1, ['b']]);
 });
 
 test('a notice shows its text and has no button', () => {
-  const el = itemsPage().card(ask('r', { kind: 'run', detail: 'status: timeout', actions: [] }), 1000, '');
+  const p = itemsPage();
+  p.notices({ now: 1000, items: [A, ask('r', { kind: 'run', detail: 'status: timeout', actions: [] })] });
+  const [el, ...more] = p.$('notices').children;
+  assert.deepEqual([el.id, more.length, p.$('noticeCount').textContent, p.$('noticesSect').hidden], ['item-r', 0, '1', false]);
   assert.equal(el.querySelectorAll('button').length, 0);
-  assert.equal(el.querySelector('.card__body').hidden, false);
-  assert.match(el.textContent, /Question r[\s\S]*status: timeout/);
+  assert.match(el.textContent, /Question r[\s\S]*status: timeout · 1 min ago/);
+  p.notices({ now: 1000, items: [A] });
+  assert.equal(p.$('noticesSect').hidden, true);
+});
+
+test('a wide screen puts the open item beside the list', () => {
+  const p = itemsPage({ wideNow: true });
+  p.render([A, turn('t'), C]);
+  assert.equal(p.$('items').style.set['--n'], '3', 'the open item is as high as the list');
+  p.head('t').click(); p.head('t').click();
+  assert.deepEqual(p.open(), ['t'], 'a tap on the open one leaves it open');
+  const box = p.body('t').querySelector('textarea');
+  box.value = 'half a rep';
+  p.turn(false);
+  assert.deepEqual([p.open(), box.value], [['t'], 'half a rep'], 'turned, it keeps the open item and the reply');
+  p.head('t').click();
+  p.turn(true);
+  assert.deepEqual([p.open(), box.value], [['a'], 'half a rep'], 'turned with none open, the first opens');
+  p.render([turn('t'), C]);
+  assert.deepEqual(p.open(), ['t'], 'one is always open, also while a reply is typed');
+  const wide = /\n  @media \(min-width: 640px\) \{([\s\S]*?)\n  \}/.exec(html)?.[1] ?? '';
+  for (const rule of ['repeat(var(--n), auto) 1fr', 'display: contents', 'env(safe-area-inset-left)', 'env(safe-area-inset-right)']) assert.ok(wide.includes(rule), rule);
+  assert.match(app, /matchMedia\('\(min-width: 640px\)'\)/, 'the script and the style agree on the width');
+});
+
+// The nudge part of app.js: the select says which option is chosen, like a browser.
+function nudgePage() {
+  const doc = { createElement: (tag) => new El(doc, tag) }, root = new El(doc, 'main');
+  for (const id of ['nudgeTarget', 'nudgeText', 'nudgeSend', 'nudgeNote', 'nudgeForm', 'nudgeBusy']) { const el = new El(doc, 'div'); el.setAttribute('id', id); root.append(el); }
+  const $ = (id) => root.all().find((e) => e.id === id), sel = $('nudgeTarget');
+  let chosen = '';
+  Object.defineProperties(sel, {
+    selectedOptions: { get: () => { const o = sel.children.find((x) => x.getAttribute('value') === chosen) ?? sel.children[0]; return o ? [Object.assign(o, { dataset: { ...(o.getAttribute('data-off') ? { off: o.getAttribute('data-off') } : {}) } })] : []; } },
+    value: { get: () => sel.selectedOptions[0]?.getAttribute('value') ?? '', set: (v) => { chosen = v; } },
+  });
+  const helper = /\n  const h = \(tag[\s\S]*?\n  \};\n/.exec(app)[0];
+  const part = /\n  function renderNudge\(data\) \{[\s\S]*?(?=\n  \/\/ -{4} closed items)/.exec(app)?.[0];
+  assert.ok(part, 'app.js has its nudge part');
+  const render = new Function('$', 'document', `${helper} const agentSeqs = new Map(), resultOf = () => null, show = (id, on) => { $(id).hidden = !on; }; let nudgeN = 0; ${part} return renderNudge;`)($, doc);
+  return { $, sel, render: (...agents) => render({ agents: agents.map(([id, status]) => ({ id, status, folder: 'web', seq: 1 })) }) };
+}
+
+test('the reply form keeps its ids when it is hidden', () => {
+  const p = nudgePage(), seen = () => [!p.$('nudgeForm').hidden, !p.$('nudgeBusy').hidden, p.$('nudgeSend').disabled];
+  p.render(['a', 'idle'], ['b', 'working']);
+  assert.deepEqual(seen(), [true, false, false]);
+  p.render(['a', 'working'], ['b', 'working']);
+  assert.deepEqual(seen(), [false, true, true]);
+  assert.equal(p.$('nudgeBusy').textContent, 'Every session is busy. You can write to one when it is idle or done.');
+  p.render();
+  assert.match(p.$('nudgeBusy').textContent, /^No session is open/);
+  p.render(['b', 'done']);
+  assert.deepEqual(seen(), [true, false, false]);
+  const form = /<div id="nudgeForm"[\s\S]*?<\/div>/.exec(html)[0];
+  for (const id of ['nudgeTarget', 'nudgeText', 'nudgeSend']) assert.ok(form.includes(`id="${id}"`), id);
+  assert.ok(!form.includes('nudgeNote'), 'the note of the last reply stays when the form goes');
+});
+
+test('a reply being typed stays with its session, and the button says why it is off', () => {
+  const p = nudgePage();
+  p.render(['a', 'idle'], ['b', 'idle']);
+  p.sel.value = 'a'; p.$('nudgeText').value = 'half a rep';
+  const said = () => [p.sel.value, p.$('nudgeForm').hidden, p.$('nudgeSend').disabled, p.$('nudgeSend').textContent];
+  p.render(['a', 'working'], ['b', 'idle']);
+  assert.deepEqual(said(), ['a', false, true, 'That session is busy']);
+  p.render(['b', 'idle']);
+  assert.deepEqual(said(), ['a', false, true, 'That session is closed'], 'it does not go to the other one');
+  p.render(['a', 'done'], ['b', 'idle']);
+  assert.deepEqual(said(), ['a', false, false, 'Send the reply']);
 });
 
 // The pages part of app.js on the small DOM, with the parts of the page it names.
@@ -513,7 +591,7 @@ function pagesPage() {
 
 test('the main view has four pages and a bar with a button for each', () => {
   assert.match(nav, /^<nav class="tabbar" aria-label="Pages">/);
-  const tabs = [...nav.matchAll(/<button id="tab-(\w+)"([^>]*)>[\s\S]*?<span>([^<]*)<span class="unseen">/g)]
+  const tabs = [...nav.matchAll(/<button id="tab-(\w+)"([^>]*)>[\s\S]*?<span class="tabbar__t">([^<]*)<\/span>\s*<small class="unseen">/g)]
     .map((m) => [m[1], m[3], /aria-current="page"/.test(m[2])]);
   assert.deepEqual(tabs, [['needs', 'Needs you', true], ['sessions', 'Sessions', false], ['projects', 'Projects', false], ['settings', 'Settings', false]]);
   assert.doesNotMatch(nav, /<button[^>]*\bhidden/, 'no button is hidden');
@@ -556,7 +634,7 @@ test('a report changes the marks and neither the page nor the scroll place', () 
   p.renderPages({ now: 1000, items: [A, B, ask('r', { kind: 'run', actions: [] })], projects: [{ name: 'billing', state: 'error' }] });
   assert.deepEqual([p.shown(), p.current(), p.tops], [['projects'], ['projects'], []]);
   assert.deepEqual(PAGES.map(p.mark), ['badge 2', '', 'dotb', '']);
-  assert.deepEqual([p.said('needs'), p.said('projects')], [', 2 things need you', ', billing has an error']);
+  assert.deepEqual([p.said('needs'), p.said('projects')], ['2 open', '1 with an error']);
   p.renderPages({ now: 1000 });
   assert.deepEqual(PAGES.map(p.mark), ['', '', '', '']);
   // Nothing that a refresh runs may move the page, also not the functions tested elsewhere.
@@ -598,6 +676,6 @@ test('the bar is fixed at the bottom, 58px and the safe area, and goes while a t
   assert.match(html, /--bar: calc\(58px \+ env\(safe-area-inset-bottom\)\);/);
   const bar = /\n  \.tabbar \{([^}]*)\}/.exec(html)?.[1] ?? '';
   for (const rule of ['position: fixed;', 'bottom: 0;', 'box-sizing: border-box;', 'height: var(--bar);', 'padding-bottom: env(safe-area-inset-bottom);']) assert.ok(bar.includes(rule), rule);
-  assert.match(html, /\.phone \{[^}]*padding: 16px 14px calc\(var\(--bar\) \+ \d+px\);/, 'the last line of a page is not under it');
+  assert.match(html, /\.phone \{[^}]*padding: 8px 14px calc\(var\(--bar\) \+ \d+px\);/, 'the last line of a page is not under it');
   assert.match(html, /body:has\(textarea:focus, input\[type="text"\]:focus\) \.tabbar \{ display: none; \}/);
 });

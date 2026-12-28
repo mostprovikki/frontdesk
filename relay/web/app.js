@@ -1,7 +1,7 @@
 // The phone page. It pairs with the laptop, keeps its keys in IndexedDB, opens the laptop's sealed
 // snapshots and seals its answers. The relay between them can open neither.
 import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, open, nextCounter } from './seal.js';
-import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } from './look.js';
+import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageMarks } from './look.js';
 
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -9,10 +9,13 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const theme = () => {
     document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim();
+    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--page').trim();
     paintCards();
   };
   theme(); dark.addEventListener('change', theme);
+  // From this width the open item stands beside the list (the same number is in index.html).
+  const wide = matchMedia('(min-width: 640px)');
+  $('greeting').textContent = greeting(new Date().getHours());
   const KEY = 'frontdeskToken';
   let token = localStorage.getItem(KEY) || '';
   let lastOk = null, busy = false, scrolled = false;
@@ -134,12 +137,12 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
   function clearPage() {
     gen++; rendered = false;
     for (const id of ['items', 'notices', 'sessions', 'nudgeTarget', 'projects', 'waiting', 'recent']) $(id).replaceChildren();
-    for (const id of ['needCount', 'noticeCount', 'sessCount', 'projCount', 'usage', 'overNeed', 'leadText', 'overWork', 'overWorkWord', 'overRun', 'overRunWord', 'muteState', 'muteNote', 'nudgeNote', 'watchAlert', 'muteLineText', 'muteLineNote']) $(id).textContent = '';
+    for (const id of ['needCount', 'noticeCount', 'sessCount', 'projCount', 'usage', 'overNeed', 'leadText', 'overWork', 'overWorkWord', 'overRun', 'overRunWord', 'muteState', 'muteNote', 'nudgeNote', 'watchText', 'waitCount', 'muteLineText', 'muteLineNote']) $(id).textContent = '';
     $('nudgeText').value = '';
-    for (const id of ['noticesSect', 'recentSect', 'watchAlert', 'muteLine']) show(id, false);
+    for (const id of ['noticesSect', 'recentSect', 'waitingSect', 'watchAlert', 'muteLine']) show(id, false);
     renderTabs(null); showPage('needs');
     sent.clear(); projSent.clear(); projNote.clear(); agentSeqs.clear();
-    disarm(); nudgeN = 0; openId = null;
+    disarm(); nudgeN = 0; openId = null; shut = false;
   }
   async function forget() {
     token = ''; localStorage.removeItem(KEY);
@@ -157,7 +160,7 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     if (message !== undefined) $('pairNote').textContent = message;
   }
   function toLetters() {
-    view('lettersView'); conn('muted', 'Pairing'); show('alert', false);
+    view('lettersView'); conn('warn', 'Pairing'); show('alert', false);
     // Six tiles in two groups; read as text they are still "ABC DEF".
     const [a, b] = session.letters.split(' ');
     const tiles = (part) => [...part].map((c) => h('i', { text: c }));
@@ -214,7 +217,7 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
       const mark = $(`tab-${p}`).querySelector('.tabbar__mark');
       mark.hidden = !count && !dot;
       mark.replaceChildren(h('span', { class: count ? 'badge' : 'dotb', text: count ? String(count) : '' }));
-      $(`tab-${p}`).querySelector('.unseen').textContent = say ? `, ${say}` : '';
+      $(`tab-${p}`).querySelector('.unseen').textContent = say;
     }
   }
   // The marks of the bar, and the line under the headline while pushes are off or muted.
@@ -224,7 +227,7 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     const marks = pageMarks(data, pushes), on = pushes.state === 'on';
     renderTabs(marks);
     show('muteLine', !on);
-    $('muteLineText').textContent = on ? '' : `${marks.settings.say}.`;
+    $('muteLineText').textContent = on ? '' : pushes.state === 'muted' ? `Pushes are muted until ${pushes.until}.` : 'Pushes are off.';
     if (on) $('muteLineNote').textContent = '';
   }
 
@@ -251,8 +254,10 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
   const canAnswer = (el) => !('locked' in el.dataset) && !!el.querySelector('.card__body').querySelector('button');
 
   let openId = null; // the one open item; null: none
+  let shut = false;  // the owner closed the open one, so none opens by itself until a push or a tap
   function openOnly(id) {
     openId = id;
+    if (id) shut = false;
     for (const el of $('items').querySelectorAll(':scope > .card')) {
       const on = el.id === `item-${id}`;
       el.querySelector('.ask').setAttribute('aria-expanded', String(on));
@@ -260,20 +265,24 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     }
   }
 
+  // Turned to a wide screen, the place beside the list is never empty.
+  wide.addEventListener('change', () => {
+    const first = $('items').querySelector('.card');
+    if (wide.matches && !openId && first) openOnly(first.id.slice('item-'.length));
+  });
+
   function card(item, now, target) {
     const note = h('span', { class: 't-meta note' });
-    const finished = item.kind === 'bead' && !(item.actions || []).length; // done: it asks nothing
-    const what = [glyph(finished ? 'calm' : item.kind),
+    const bodyId = `body-${item.id}`;
+    // An item starts closed and renderItems opens one.
+    const head = h('button', { class: 'ask', type: 'button', 'aria-expanded': 'false', 'aria-controls': bodyId },
+      glyph(item.kind),
       h('span', { class: 'cell' },
         h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: item.title })),
-        h('span', { class: 'cell__l2', text: `${finished ? 'Finished bead' : KIND[item.kind] || item.kind} · ${ago(item.created, now)} ago` }))];
-    // An item starts closed and renderItems opens one. A notice has nothing to open: it shows its text.
-    const folds = !isNotice(item), bodyId = `body-${item.id}`;
-    const head = folds
-      ? h('button', { class: 'ask ask--opens', type: 'button', 'aria-expanded': 'false', 'aria-controls': bodyId }, ...what, glyph('more', 'row__chev'))
-      : h('div', { class: 'ask' }, ...what);
+        h('span', { class: 'cell__l2', text: `${KIND[item.kind] || item.kind} · ${ago(item.created, now)} ago` })),
+      glyph('more', 'row__chev'));
     const body = h('div', { class: 'card__body stack', id: bodyId });
-    body.hidden = folds;
+    body.hidden = true;
     if (item.detail) {
       body.append(item.kind === 'dialog'
         ? h('pre', { class: 'snippet' }, ...dialogLines(item.detail).map((l) => (l.rule
@@ -284,14 +293,14 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     const el = h('article', { class: 'card' + (item.id === target ? ' item--target' : ''), id: `item-${item.id}` }, head, body);
     const lock = () => setLocked(el, true);
     const unlock = () => setLocked(el, false);
-    if (folds) {
-      head.addEventListener('click', () => {
-        // The item above may close: the line that was tapped stays under the finger.
-        const top = head.getBoundingClientRect().top;
-        openOnly(item.id);
-        scrollBy(0, head.getBoundingClientRect().top - top);
-      });
-    }
+    head.addEventListener('click', () => {
+      // A tap on the open one closes it, but not on a wide screen: its place is beside the list.
+      if (openId === item.id && !wide.matches) { openOnly(null); shut = true; return; }
+      // The item above may close: the line that was tapped stays under the finger.
+      const top = head.getBoundingClientRect().top;
+      openOnly(item.id);
+      scrollBy(0, head.getBoundingClientRect().top - top);
+    });
 
     if (item.kind === 'turn' && item.actions.includes('session.reply')) {
       const box = h('textarea', { maxlength: '2000', placeholder: 'Your reply to this session', 'aria-label': 'Reply' });
@@ -330,8 +339,10 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     const notices = (data.items || []).filter(isNotice);
     show('noticesSect', notices.length > 0);
     $('noticeCount').textContent = notices.length ? String(notices.length) : '';
-    const keep = new Map([...box.querySelectorAll(':scope > .card')].map((c) => [c.id, c]));
-    box.replaceChildren(...notices.map((item) => keep.get(`item-${item.id}`) || card(item, data.now, '')));
+    box.replaceChildren(...notices.map((i) => h('div', { class: 'row', id: `item-${i.id}` },
+      h('span', { class: 'cell' },
+        h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: i.title })),
+        h('span', { class: 'cell__l2', text: `${i.detail ? `${i.detail} · ` : ''}${ago(i.created, data.now)} ago` })))));
   }
 
   // Puts the cards in the box in this order and moves only those that must move: an element that is
@@ -351,10 +362,11 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
   // holds text nothing opens by itself.
   function chooseOpen(data, items, target, was) {
     const linked = !scrolled && items.some((i) => i.id === target);
+    if (shut && !linked && !wide.matches) { openOnly(null); return; }
     let id = openItem(items, linked ? target : '', openId);
     if (id !== openId && !linked) {
       const cards = [...$('items').querySelectorAll(':scope > .card')];
-      if (rendered && [$('nudgeText'), ...$('items').querySelectorAll('textarea')].some((box) => box.value)) id = null;
+      if (rendered && !wide.matches && [$('nudgeText'), ...$('items').querySelectorAll('textarea')].some((box) => box.value)) id = null;
       else if (sent.has(openId) && (sent.get(openId).done || resultOf(data, sent.get(openId).n)?.ok)) {
         const after = was.slice(was.indexOf(`item-${openId}`) + 1);
         const can = cards.filter(canAnswer);
@@ -365,7 +377,7 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     const changed = id !== openId;
     openOnly(id);
     if (changed && id && rendered) holdOneSecond($(`item-${id}`));
-    if (linked) { scrolled = true; setTimeout(() => $(`item-${target}`)?.scrollIntoView({ block: 'start' }), 50); }
+    if (linked) { scrolled = true; setTimeout(() => $(`item-${target}`)?.querySelector('.ask').scrollIntoView({ block: 'start' }), 50); }
   }
 
   // Cards are kept by id between refreshes, so a reply being typed is not lost.
@@ -384,15 +396,16 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     $('needCount').textContent = items.length ? String(items.length) : '';
     box.classList.toggle('items--some', items.length > 0);
     if (!items.length) {
-      openId = null;
+      openId = null; shut = false;
       const working = (data.agents || []).filter((a) => a.status === 'working').length;
-      box.replaceChildren(blank('Nothing needs you', working
+      box.replaceChildren(blank('You are done here', working
         ? `${working} session${working === 1 ? ' is' : 's are'} working. A push arrives when one of them needs you.`
         : 'A push arrives when a session or a LaunchBox run needs you.'));
       return;
     }
     const target = decodeURIComponent((location.hash.match(/item=([^&]+)/) || [])[1] || '');
     const keep = new Map([...box.querySelectorAll(':scope > .card')].map((c) => [c.id, c]));
+    box.style.setProperty('--n', String(items.length)); // the rows of the list on a wide screen
     place(box, items.map((item) => keep.get(`item-${item.id}`) || card(item, data.now, target)));
     // An answer the broker refused unlocks its card and says why; one it carried out says so.
     for (const [id, s] of sent) {
@@ -424,7 +437,7 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
       c.append(h('div', { class: 'row siderow' },
         h('span', { class: 'cell' },
           h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: a.name || a.folder })),
-          h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: a.id }), ` · ${a.folder} · for ${ago(a.sinceMs, data.now)}`)),
+          h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: a.id }), ` · ${a.name && a.name !== a.folder ? `${a.folder} · ` : ''}for ${ago(a.sinceMs, data.now)}`)),
         stateEl(cls, word)));
     }
     box.replaceChildren(c);
@@ -465,7 +478,7 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
 
   function projectRow(p, data) {
     const held = typeof p.heldAt === 'string' && p.heldAt !== '';
-    const [cls, word] = held ? ['muted', `Held since ${since(p.heldAt, data.now)}`] : (PROJECT[p.state] || ['muted', p.state || 'Unknown']);
+    const [cls, word] = held ? ['warn', `Held since ${since(p.heldAt, data.now)}`] : (PROJECT[p.state] || ['muted', p.state || 'Unknown']);
     const note = h('span', { class: 't-meta note projrow__note', text: (projNote.get(p.id) || {}).text || '' });
     const side = h('span', { class: 'projrow__side' }, stateEl(cls, word));
     const send = async (btn, body) => {
@@ -537,13 +550,12 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
       box.replaceChildren(c);
     }
     const waiting = data.waiting || [];
-    $('waiting').replaceChildren(...(waiting.length ? [
-      h('p', { class: 't-meta aside', text: `${waiting.length} finished bead${waiting.length === 1 ? ' waits' : 's wait'} to be merged at the Mac:` }),
-      h('div', { class: 'card' }, ...waiting.map((w) => h('div', { class: 'row' },
-        h('span', { class: 'cell' },
-          h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: w.title })),
-          h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: w.branch }), ` · ${w.projectName}`))))),
-    ] : []));
+    show('waitingSect', waiting.length > 0);
+    $('waitCount').textContent = waiting.length ? String(waiting.length) : '';
+    $('waiting').replaceChildren(...waiting.map((w) => h('div', { class: 'row' },
+      h('span', { class: 'cell' },
+        h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: w.title })),
+        h('span', { class: 'cell__l2' }, h('span', { class: 'mono', text: w.branch }), ` · ${w.projectName}`)))));
   }
 
   // The two cards have the colour of the sky at the phone's own hour.
@@ -587,14 +599,30 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     for (const a of data.agents || []) agentSeqs.set(a.id, a.seq);
     const r = nudgeN && resultOf(data, nudgeN);
     if (r) { $('nudgeNote').textContent = r.ok ? `Delivered to the session at ${hm(r.at)}.` : `Not delivered: ${r.error || r.status}.`; nudgeN = 0; }
-    const want = sel.value;
+    const want = sel.value, typed = !!$('nudgeText').value;
     const opts = open.map((a) => h('option', { value: a.id, text: `${a.name || a.folder} (${a.id}, ${a.status})` }));
-    if (!open.length) opts.unshift(h('option', { value: '', text: 'No session is idle' }));
+    // A reply being typed stays with its session, also when that one gets busy or closes: it must not go to another.
+    const there = open.some((a) => a.id === want), keep = typed && !!want && !there;
+    if (keep) {
+      const a = (data.agents || []).find((x) => x.id === want), off = a ? 'busy' : 'closed';
+      opts.unshift(h('option', { value: want, text: a ? `${a.name || a.folder} (${want}, busy)` : `${want} (closed)`, 'data-off': off }));
+    }
     sel.replaceChildren(...opts);
-    if (open.some((a) => a.id === want)) sel.value = want;
-    sel.disabled = !open.length;
-    $('nudgeSend').disabled = !open.length;
-    if (!open.length && !$('nudgeNote').textContent) $('nudgeNote').textContent = 'A reply goes only to a session that is idle or done.';
+    if (keep || there) sel.value = want;
+    // With nobody to write to there is no form, unless a reply is in it.
+    const form = open.length > 0 || typed;
+    show('nudgeForm', form); show('nudgeBusy', !form);
+    $('nudgeBusy').textContent = form ? '' : (data.agents || []).length
+      ? 'Every session is busy. You can write to one when it is idle or done.'
+      : 'No session is open in your folders. You can write to one when it is idle or done.';
+    nudgeReady();
+  }
+  // The send button is off, and says why, while the chosen session cannot take a reply.
+  let nudging = false; // a reply is on its way to the relay
+  function nudgeReady() {
+    const to = $('nudgeTarget').selectedOptions[0], off = to ? to.dataset.off : 'none';
+    $('nudgeSend').disabled = nudging || !!off;
+    $('nudgeSend').textContent = !off ? 'Send the reply' : to ? `That session is ${off}` : 'No session is idle';
   }
 
   // ---- closed items, mute, warnings --------------------------------------------------------
@@ -625,6 +653,8 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
       ? 'On hold: no pushes, and LaunchBox starts no new bead. Resume pushes here; LaunchBox resumes from the laptop.'
       : data.muteUntil && data.muteUntil > now ? `Pushes are muted until ${hm(data.muteUntil)}. Items still show here.`
         : 'Pushes are on.';
+    const quiet = !!data.hold || !!(data.muteUntil && data.muteUntil > now);
+    show('muteChoices', !quiet); show('muteResume', quiet);
     if (!data.hold && data.launchboxPause && data.launchboxPause !== 'off') {
       $('muteState').textContent += ` LaunchBox is paused (${data.launchboxPause}): it starts no new bead until it is resumed at the Mac.`;
     }
@@ -635,7 +665,7 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     if (data.herdr === 'down') parts.push('herdr cannot be reached on the laptop: sessions are not watched and no key can be sent.');
     if (data.launchbox === 'down') parts.push('LaunchBox cannot be reached on the laptop: beads and runs are not watched.');
     if (data.pushFailingSince) parts.push(`Pushes are failing since ${hm(data.pushFailingSince)}: ${data.pushError || 'unknown error'}. The laptop keeps trying; items still show here.`);
-    $('watchAlert').textContent = parts.join(' ');
+    $('watchText').textContent = parts.join(' ');
     show('watchAlert', parts.length > 0);
   }
 
@@ -726,11 +756,12 @@ import { headline, hourColours, dialogLines, openItem, isNotice, pageMarks } fro
     // painted over an emptied box, and scrolls to hold the box in view as the rows above change.
     $('nudgeText').blur();
     setTimeout(() => $('nudgeNote').scrollIntoView({ block: 'center' }), 350); // once the keyboard is down
-    $('nudgeSend').disabled = true;
+    nudging = true; nudgeReady();
     const n = await post({ action: 'session.reply', agentId, agentSeq: agentSeqs.get(agentId), text }, $('nudgeNote'));
     if (n) { nudgeN = n; $('nudgeText').value = ''; }
-    $('nudgeSend').disabled = false;
+    nudging = false; nudgeReady();
   });
+  $('nudgeTarget').addEventListener('change', nudgeReady);
 
   const untilSeven = () => {
     const now = new Date();

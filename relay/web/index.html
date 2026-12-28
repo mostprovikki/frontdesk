@@ -17,49 +17,60 @@
   /* The page follows the phone: app.js sets the theme. Until then nothing flashes in the wrong one. */
   html:not([data-theme]) body { animation: late 0s 2s both; }
   @keyframes late { from { visibility: hidden; } to { visibility: visible; } }
-  /* --bar: the height of the bar at the bottom, with the safe area. The page keeps that room free. */
-  :root { --bar: calc(58px + env(safe-area-inset-bottom)); scroll-padding-bottom: var(--bar); }
+  /* --top: the height of the top bar. --bar: the height of the bar at the bottom, with the safe
+     area. The page keeps that room free. */
+  :root { --top: calc(50px + env(safe-area-inset-top)); --bar: calc(58px + env(safe-area-inset-bottom)); scroll-padding-bottom: var(--bar); }
   body { -webkit-tap-highlight-color: transparent; }
 
   .appbar {
-    height: auto; min-height: 54px; padding: env(safe-area-inset-top) 18px 0; gap: 10px;
-    background: color-mix(in srgb, var(--surface) 84%, transparent);
-    -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
+    height: var(--top); gap: 10px; border-bottom: 0;
+    padding: env(safe-area-inset-top) calc(18px + env(safe-area-inset-right)) 0 calc(18px + env(safe-area-inset-left));
+    background: color-mix(in srgb, var(--page) 86%, transparent);
+    -webkit-backdrop-filter: saturate(1.4) blur(18px); backdrop-filter: saturate(1.4) blur(18px);
   }
   .appbar .state { font-size: 12.5px; font-variant-numeric: tabular-nums; }
-  .bell { width: 26px; height: 26px; flex: none; border-radius: 7px; background: var(--info-fill); color: var(--on-fill); padding: 4px; }
+  .bell { width: 26px; height: 26px; flex: none; border-radius: 7px; background: var(--ink); color: var(--sun); padding: 4px; }
 
-  .phone { max-width: 560px; padding: 16px 14px calc(var(--bar) + 22px); }
-  .phone .sect { margin: 26px 0 0; }
-  .phone .page > .sect:first-child { margin-top: 10px; }
-  .phone .sect__t { margin: 0 4px 10px; gap: 8px; font-size: 14.5px; letter-spacing: -.01em; }
-  .phone .card, .phone .blank { border-radius: 14px; }
+  .phone { max-width: 560px; padding: 8px 14px calc(var(--bar) + 28px); }
+  .phone .sect { margin: 28px 0 0; }
+  .phone .page > .sect:first-child { margin-top: 12px; }
+  .phone .sect__t { margin: 0 4px 10px; gap: 8px; font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
+  .phone .card, .phone .blank { border: 0; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-1); }
   .phone .card__body { padding: 16px; gap: 12px; }
   .phone .card__body > * { margin: 0; }
   .phone .row { padding: 13px 16px; }
-  .phone .banner { border-radius: 12px; margin-bottom: 10px; line-height: 1.5; }
+  .phone .cell__l2 { font-size: 12.5px; }
+  .phone .t-body { font-size: 14.5px; line-height: 1.5; }
+  .phone .banner {
+    border: 0; border-radius: 14px; margin: 0 0 10px; padding: 12px 14px; line-height: 1.5;
+    background: var(--alert); color: var(--alert-ink);
+  }
+  .phone .banner svg { margin-top: 2px; }
   .count {
     min-width: 21px; height: 21px; padding: 0 6px; border-radius: 11px; display: inline-grid; place-items: center;
-    background: var(--surface-3); color: var(--ink-2); font-size: 11.5px; font-weight: 600;
+    background: var(--surface-3); color: var(--ink-2); font-size: 11.5px; font-weight: 600; letter-spacing: 0;
   }
   .count:empty { display: none; }
+  /* A quiet state is a ring: a dashed dot could hardly be seen on the phone. */
+  .state--muted .state__dot { border: 1.5px solid var(--muted); }
 
   /* What a thumb touches: 48px, and the choices share the width. */
-  .phone .btn { height: 48px; padding: 0 18px; justify-content: center; border-radius: 11px; font-size: 14.5px; font-weight: 600; }
+  .phone .btn { height: 48px; padding: 0 18px; justify-content: center; border-radius: 12px; font-size: 14.5px; font-weight: 600; border-color: var(--line-strong); }
   .phone .btn:active { transform: scale(.985); }
-  .phone .btn:disabled, .phone .btn:disabled:hover { opacity: 1; background: var(--surface-3); border-color: var(--line); color: var(--ink-3); }
+  .phone .btn--primary { border-color: transparent; }
+  .phone .btn:disabled, .phone .btn:disabled:hover { opacity: 1; background: var(--surface-3); border-color: transparent; color: var(--ink-2); }
   .choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
-  .phone .btn--ghost { font-weight: 500; }
-  .phone select { height: 48px; border-radius: 11px; padding: 0 12px; font-size: 14.5px; }
-  .phone textarea, .phone input[type="text"] {
-    width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 11px;
-    padding: 12px 13px; font: inherit; color: var(--ink); background: var(--surface-2);
+  .phone select, .phone textarea, .phone input[type="text"] {
+    width: 100%; border: 1px solid var(--line-strong); border-radius: 12px; color: var(--ink); background: var(--surface-2);
   }
+  .phone select { height: 48px; padding: 0 12px; font-size: 14.5px; }
+  .phone textarea, .phone input[type="text"] { padding: 12px 13px; font: 400 14.5px/1.45 var(--sans); }
   .phone textarea { min-height: 76px; resize: none; display: block; }
+  .phone textarea::placeholder, .phone input::placeholder { color: var(--ink-2); }
   .phone textarea:focus, .phone input[type="text"]:focus, .phone select:focus {
     outline: 0; border-color: var(--info); box-shadow: 0 0 0 3px var(--info-ring);
   }
-  .phone .btn:focus-visible, .setup summary:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+  .phone .btn:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
 
   /* The page opens with the answer, in words. */
   .phone .lead { margin: 10px 4px 14px; font-size: 27px; line-height: 1.1; font-weight: 750; letter-spacing: -.035em; text-wrap: balance; }
@@ -82,103 +93,161 @@
   .use__b { height: 5px; margin-top: 4px; border-radius: 3px; background: color-mix(in srgb, currentColor 20%, transparent); overflow: hidden; }
   .use__b > i { display: block; height: 100%; border-radius: 3px; background: currentColor; }
 
-  /* A card that asks something: what it is on the left, the question in full, then the choice. */
-  .ask { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; align-items: start; padding: 14px 16px; }
-  .phone .ask + .card__body { padding-top: 0; }
-  /* The items are one group: a line each, and one of them open. */
-  .items--some { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-1); overflow: hidden; }
-  .phone .items--some > .card { border: 0; border-radius: 0; box-shadow: none; scroll-margin-top: calc(66px + env(safe-area-inset-top)); }
+  /* The items are one group: two short lines each, and one of them open. Each stays a card of its own. */
+  .items--some { border-radius: 16px; overflow: clip; background: var(--surface); box-shadow: var(--shadow-1); }
+  .phone .items--some > .card { border-radius: 0; box-shadow: none; }
   .phone .items--some > .card + .card { border-top: 1px solid var(--line-2); }
-  .phone .items--some > .item--target { box-shadow: inset 3px 0 0 var(--info); }
-  .ask--opens {
-    width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
-    grid-template-columns: 34px minmax(0, 1fr) 18px;
+  .phone .items--some > .item--target { box-shadow: inset 4px 0 0 var(--info); }
+  .ask {
+    width: 100%; min-height: 62px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+    display: grid; grid-template-columns: 20px minmax(0, 1fr) 16px; gap: 12px; align-items: center; padding: 13px 14px 13px 16px;
+    scroll-margin-top: calc(var(--top) + 8px);
   }
-  .ask--opens:focus-visible { outline-offset: -3px; }
-  .ask--opens .row__chev { margin: 8px 0 0; height: 18px; }
-  .ask--opens[aria-expanded="true"] .row__chev { transform: rotate(180deg); }
-  .ask--opens[aria-expanded="false"] { align-items: center; }
-  .ask--opens[aria-expanded="false"] .row__chev { margin: 0; }
-  .ask--opens[aria-expanded="false"] .cell__l2 { display: none; }
-  .phone .ask--opens[aria-expanded="false"] .row__n { white-space: nowrap; font-weight: 500; }
-  .glyph { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-3); color: var(--ink-2); }
-  .glyph svg { width: 18px; height: 18px; }
-  .ask .row__n { white-space: normal; font-size: 14.5px; font-weight: 600; line-height: 1.35; letter-spacing: -.005em; }
-  .detail { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
-  .snippet { border-radius: 10px; font-size: 11.5px; line-height: 1.65; }
-  .snippet__l { display: block; min-height: 1.65em; }
+  .ask:focus-visible { outline-offset: -3px; border-radius: 14px; }
+  .ask .cell__l1 { display: block; min-height: 0; }
+  .ask .row__n { font-size: 14.5px; font-weight: 600; line-height: 1.35; }
+  .ask[aria-expanded="true"] .row__n { white-space: normal; overflow-wrap: anywhere; }
+  .ask .cell__l2 { display: block; min-height: 0; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ask .row__chev { margin: 0; justify-self: center; color: var(--ink-2); transform: rotate(-90deg); }
+  .ask[aria-expanded="true"] .row__chev { transform: none; }
+  .glyph { width: 20px; height: 20px; display: grid; place-items: center; color: var(--ink-2); }
+  .glyph svg { width: 20px; height: 20px; }
+  .row__chev svg { display: block; width: 16px; height: 16px; }
+  .phone .ask + .card__body { padding: 2px 16px 18px; }
+  .detail { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* The whole question is shown. A line drawn with dashes is one thin line. */
+  .phone .snippet { border-radius: 11px; padding: 11px 12px; font-size: 11.5px; line-height: 1.6; }
+  .snippet__l { display: block; min-height: 1.6em; }
   .snippet__rule { display: block; height: 1px; margin: 7px 0; background: var(--line-strong); }
   .note:empty { display: none; }
-  .item--target { border-color: var(--info); box-shadow: 0 0 0 3px var(--info-ring); }
-  #muteState { margin: 0; }
+  .phone .blank { padding: 18px 20px; }
+  .blank__icon { width: 20px; height: 20px; background: none; color: var(--ink-2); }
+  .blank__icon svg { width: 20px; height: 20px; }
+  .phone .blank h4 { margin: 0 0 4px; font-size: 14.5px; }
+  .phone .blank p { margin: 0; line-height: 1.5; }
 
   .siderow { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
   .cell { min-width: 0; }
   .cell__l1, .cell__l2 { overflow-wrap: anywhere; }
+  .phone .row .row__n { font-size: 14.5px; white-space: normal; }
   .phone .siderow .state { font-size: 12.5px; }
   #recent .state { align-items: baseline; }
   #sessions .cell__l2, #waiting .cell__l2 { column-gap: 4px; }
+  #notices .cell__l2 { white-space: pre-wrap; display: block; }
   /* A project row: name and counts on the left; its state, then its one action, on the right. */
   .projrow { align-items: start; row-gap: 8px; }
   .projrow__side { display: grid; justify-items: end; gap: 9px; }
   .projrow .cell__l2 { row-gap: 2px; }
   .projrow__n { white-space: nowrap; }
   .projrow__note { grid-column: 1 / -1; }
-  .projrow .btn { height: 44px; min-width: 92px; padding: 0 14px; font-size: 13.5px; font-weight: 500; }
-  .aside { margin: 14px 4px 8px; }
+  .phone .projrow .btn { height: 44px; min-width: 92px; padding: 0 14px; font-size: 13.5px; }
 
-  .muteline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 4px 14px; color: var(--ink-2); font-size: 13.5px; }
-  #muteLineText { flex: 1; min-width: 0; }
-  .phone .muteline .btn { height: 44px; padding: 0 14px; font-size: 13.5px; }
-  .muteline .note { flex-basis: 100%; }
+  .muteline { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin: -6px 4px 14px; color: var(--ink-2); font-size: 14.5px; }
+  .muteline__do { border: 0; background: none; color: var(--info-ink); font: 600 14.5px var(--sans); min-height: 44px; margin: -12px 0; padding: 0 6px; cursor: pointer; }
+  .muteline .note { flex-basis: 100%; margin-top: 4px; }
 
-  /* The bar: four pages, in reach of a thumb. It goes while a text box has the focus, so the
-     keyboard does not push it over the box. */
+  /* The bar: four pages, in reach of a thumb. */
   .tabbar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; box-sizing: border-box;
-    height: var(--bar); padding-bottom: env(safe-area-inset-bottom);
+    height: var(--bar); padding: 0 2px; padding-bottom: env(safe-area-inset-bottom);
     display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-    border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 84%, transparent);
-    -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
+    border-top: 1px solid var(--line); background: var(--surface);
   }
-  body:has(textarea:focus, input[type="text"]:focus) .tabbar { display: none; }
   .tabbar button {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer;
-    border: 0; padding: 0; background: none; color: var(--ink-2); font: inherit; font-size: 11px; font-weight: 500;
+    display: grid; gap: 3px; justify-items: center; align-content: center; min-width: 0; cursor: pointer;
+    border: 0; padding: 0; background: none; color: var(--ink-2); font: 500 11.5px/1.2 var(--sans);
   }
-  .tabbar button[aria-current="page"] { color: var(--info); font-weight: 600; }
+  .tabbar button[aria-current="page"] { color: var(--ink); font-weight: 700; }
   .tabbar button:focus-visible { outline: 2px solid var(--info); outline-offset: -4px; }
-  .tabbar__i { position: relative; }
-  .tabbar__i svg { display: block; width: 24px; height: 24px; }
-  .tabbar__mark { position: absolute; left: 15px; top: -4px; }
+  .tabbar__i { position: relative; display: grid; place-items: center; width: 54px; height: 28px; border-radius: 14px; }
+  .tabbar__i svg { display: block; width: 20px; height: 20px; }
+  .tabbar [aria-current="page"] .tabbar__i { background: var(--surface-3); }
+  .tabbar__t { white-space: nowrap; }
+  .tabbar__mark { position: absolute; left: calc(50% + 5px); top: -3px; }
   .badge {
-    display: grid; place-items: center; box-sizing: border-box; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px;
-    background: var(--info-fill); color: var(--on-fill); font-size: 10.5px; font-weight: 700; line-height: 1;
+    display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+    background: var(--info-fill); color: var(--on-fill); font: 700 11.5px/1 var(--sans);
   }
-  .dotb { display: block; width: 9px; height: 9px; margin: 2px 0 0 4px; border-radius: 50%; background: var(--bad); }
+  .dotb { display: block; width: 9px; height: 9px; margin: 5px 0 0 4px; border-radius: 50%; background: var(--warn-fill); }
   .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* It goes while a text box has the focus, so the keyboard does not push it over the box. */
+  body:has(textarea:focus, input[type="text"]:focus) .tabbar { display: none; }
 
   /* Pairing: one thing on the screen. */
-  .solo { text-align: center; padding: 30px 6px 0; }
-  .solo .bell { width: 58px; height: 58px; border-radius: 15px; padding: 9px; }
-  .solo h2 { margin: 16px 0 6px; font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
-  .solo .t-body { margin: 0 auto 20px; max-width: 34ch; color: var(--ink-2); line-height: 1.5; }
+  .solo { text-align: center; padding: 34px 6px 0; }
+  .solo .bell { width: 62px; height: 62px; border-radius: 17px; padding: 10px; }
+  .solo h2 { margin: 18px 0 6px; font-size: 27px; line-height: 1.15; font-weight: 750; letter-spacing: -.035em; }
+  .solo .t-body { margin: 0 auto 20px; max-width: 34ch; color: var(--ink-2); }
   .solo .stack { gap: 14px; }
-  .solo #pairCode {
+  .solo .note { margin-top: 14px; }
+  .phone #pairCode {
     height: 68px; text-align: center; font: 600 27px/1 var(--mono); letter-spacing: .32em; text-indent: .32em;
-    border-radius: 14px; background: var(--surface);
+    border-radius: 16px; background: var(--surface);
   }
-  .solo #pairCode::placeholder { font: 400 14.5px/1 var(--sans); letter-spacing: 0; color: var(--ink-3); }
+  .solo #pairCode::placeholder { font: 400 14.5px/1 var(--sans); letter-spacing: 0; }
   .solo #pairBtn { width: 100%; }
   .letters { margin: 4px 0 22px; display: flex; justify-content: center; gap: 6px; font-size: 24px; font-weight: 600; }
   .letters i {
     font-style: normal; width: 44px; height: 56px; display: grid; place-items: center;
-    background: var(--surface); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--shadow-1);
+    background: var(--surface); border-radius: 12px; box-shadow: var(--shadow-1);
   }
   .letters b { width: 8px; }
 
-  .setup { margin-top: 30px; }
-  .setup summary { cursor: pointer; padding: 12px 4px; font-weight: 500; }
+  /* From 640px (a phone on its side, a tablet): the pages are a column at the left edge, and the open
+     item stands beside the list. The camera of a phone on its side is at the left or the right. */
+  @media (min-width: 640px) {
+    :root { --bar: env(safe-area-inset-bottom); --side: calc(84px + env(safe-area-inset-left)); }
+    .phone:has(> #mainView:not([hidden])) {
+      max-width: none; margin: 0;
+      padding: 4px calc(20px + env(safe-area-inset-right)) calc(var(--bar) + 24px) calc(var(--side) + 8px);
+    }
+    .tabbar {
+      top: var(--top); right: auto; bottom: 0; width: var(--side); height: auto; padding: 6px 0 0 env(safe-area-inset-left);
+      grid-template-columns: none; align-content: start; gap: 4px; border: 0; background: none;
+    }
+    .tabbar button { height: 62px; }
+    body:has(textarea:focus, input[type="text"]:focus) .tabbar { display: grid; }
+    .page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; align-items: start; }
+    .page > :is(.lead, .muteline, #items) { grid-column: 1 / -1; }
+    .phone .page > .over { margin: 18px 0 0; }
+    .phone .page:not(#page-needs) > .sect { margin-top: 12px; }
+    .items--some {
+      display: grid; grid-template-columns: minmax(230px, 38%) minmax(0, 1fr);
+      grid-template-rows: repeat(var(--n), auto) 1fr;
+    }
+    .items--some::before { content: ""; grid-area: 1 / 2 / -1 / 3; border-left: 1px solid var(--line-2); }
+    .items--some > .card { display: contents; }
+    .items--some .ask { grid-column: 1; border-bottom: 1px solid var(--line-2); }
+    .items--some .ask[aria-expanded="true"] { background: var(--surface-3); }
+    .items--some .ask[aria-expanded="true"] .row__chev { transform: rotate(-90deg); }
+    .items--some .item--target .ask { box-shadow: inset 4px 0 0 var(--info); }
+    .items--some .ask[aria-expanded="true"] .row__n { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    /* It stays in view while a long list scrolls. */
+    .phone .items--some .card__body { grid-area: 1 / 2 / -1 / 3; position: sticky; top: var(--top); padding: 16px 18px 18px; align-self: start; }
+    .items--some .choices { max-width: 420px; }
+  }
+  /* A phone on its side is short: a thinner top, no words lost. */
+  @media (min-width: 640px) and (max-height: 480px) {
+    :root { --top: calc(38px + env(safe-area-inset-top)); }
+    .appbar .bell { width: 22px; height: 22px; }
+    .phone .lead { margin: 2px 4px 8px; font-size: 22px; }
+    .tabbar { gap: 0; }
+    .tabbar button { height: 58px; }
+    .ask { min-height: 56px; padding-block: 9px; }
+  }
+  /* From 1000px the pages have their names beside the icons, and say what they hold. */
+  @media (min-width: 1000px) {
+    :root { --side: calc(252px + env(safe-area-inset-left)); }
+    .phone:has(> #mainView:not([hidden])) { max-width: 1292px; padding-right: 28px; padding-left: calc(var(--side) + 12px); }
+    .tabbar { padding: 8px 12px 0 calc(12px + env(safe-area-inset-left)); }
+    .tabbar button {
+      height: auto; min-height: 54px; grid-template: auto auto / 38px minmax(0, 1fr); gap: 0 8px; justify-items: start; text-align: left;
+      font-size: 14.5px; border-radius: 12px; padding: 6px 10px;
+    }
+    .tabbar button[aria-current="page"] { background: var(--surface-3); }
+    .tabbar__i { grid-row: 1 / 3; width: 34px; align-self: center; }
+    .tabbar .unseen { position: static; width: auto; height: auto; clip-path: none; white-space: normal; font-size: 12.5px; font-weight: 400; color: var(--ink-2); }
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -191,15 +260,22 @@
 </header>
 
 <main class="shell phone">
-  <div id="alert" hidden class="banner banner--bad" role="alert">
+  <div id="alert" hidden class="banner" role="alert">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5" stroke-linecap="round"/><circle cx="12" cy="16.4" r=".6" fill="currentColor"/></svg>
     <div id="alertText"></div>
   </div>
-  <div id="oldPage" hidden class="banner banner--bad" role="status">This is an older copy of the page, and it could not replace itself. Close Frontdesk and open it again.</div>
-  <div id="watchAlert" hidden class="banner banner--bad" role="status"></div>
+  <div id="oldPage" hidden class="banner" role="status">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5" stroke-linecap="round"/><circle cx="12" cy="16.4" r=".6" fill="currentColor"/></svg>
+    <div>This is an older copy of the page, and it could not replace itself. Close Frontdesk and open it again.</div>
+  </div>
+  <div id="watchAlert" hidden class="banner" role="status">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5" stroke-linecap="round"/><circle cx="12" cy="16.4" r=".6" fill="currentColor"/></svg>
+    <div id="watchText"></div>
+  </div>
 
   <section id="loadView">
-    <div class="rowline" style="margin-top:18px"><span class="spin"></span><span class="t-meta">Loading what the laptop last reported</span></div>
+    <h2 id="greeting" class="lead"></h2>
+    <div class="rowline" style="margin:0 4px"><span class="spin"></span><span class="t-meta">Loading what the laptop last reported</span></div>
   </section>
 
   <section id="pairView" class="solo" hidden>
@@ -231,7 +307,7 @@
     <span id="needCount" hidden></span>
     <div id="muteLine" class="muteline" hidden>
       <span id="muteLineText"></span>
-      <button id="muteLineResume" type="button" class="btn" aria-label="Resume pushes">Resume</button>
+      <button id="muteLineResume" type="button" class="muteline__do" aria-label="Resume pushes">Resume</button>
       <span id="muteLineNote" class="t-meta note" role="status"></span>
     </div>
     <div id="items" role="group" aria-label="What needs you"></div>
@@ -251,8 +327,8 @@
     </div>
 
     <div class="sect" id="noticesSect" hidden>
-      <h2 class="sect__t">Notices <span id="noticeCount" class="mono count"></span></h2>
-      <div id="notices" class="stack"></div>
+      <h2 class="sect__t">Good to know <span id="noticeCount" class="mono count"></span></h2>
+      <div class="card" id="notices"></div>
     </div>
 
     <div class="sect" id="recentSect" hidden>
@@ -268,22 +344,28 @@
     </div>
 
     <div class="sect">
-      <h2 class="sect__t">Nudge</h2>
+      <h2 class="sect__t">Say something to a session</h2>
       <div class="card"><div class="card__body stack">
+        <p id="nudgeBusy" class="t-body" hidden></p>
+        <div id="nudgeForm" class="stack">
         <select id="nudgeTarget" aria-label="Session to reply to"></select>
         <textarea id="nudgeText" maxlength="2000" writingsuggestions="false" placeholder="One short reply, for example: keep the old API name" aria-label="Reply to the session"></textarea>
         <button id="nudgeSend" class="btn btn--primary">Send the reply</button>
-        <span id="nudgeNote" class="t-meta note"></span>
+        </div>
+        <span id="nudgeNote" class="t-meta note" role="status"></span>
       </div></div>
     </div>
-
     </div>
 
     <div id="page-projects" class="page" hidden>
     <div class="sect" id="projectsSect">
       <h2 class="sect__t">Projects <span id="projCount" class="mono count"></span></h2>
       <div id="projects"></div>
-      <div id="waiting"></div>
+    </div>
+
+    <div class="sect" id="waitingSect" hidden>
+      <h2 class="sect__t">Finished, to merge at the Mac <span id="waitCount" class="mono count"></span></h2>
+      <div class="card" id="waiting"></div>
     </div>
     </div>
 
@@ -292,41 +374,45 @@
       <h2 class="sect__t">Pushes</h2>
       <div class="card"><div class="card__body stack">
         <p id="muteState" class="t-body"></p>
-        <div class="choices">
+        <div id="muteChoices" class="choices">
           <button id="muteHour" class="btn">Mute 1 hour</button>
           <button id="muteMorning" class="btn">Mute until 07:00</button>
         </div>
-        <button id="muteResume" class="btn btn--ghost">Resume pushes</button>
-        <span id="muteNote" class="t-meta note"></span>
+        <button id="muteResume" class="btn btn--primary" hidden>Resume pushes</button>
+        <span id="muteNote" class="t-meta note" role="status"></span>
       </div></div>
     </div>
 
-    <details class="setup">
-      <summary class="t-meta">This phone</summary>
+    <div class="sect setup">
+      <h2 class="sect__t">This phone</h2>
       <div class="card"><div class="card__body stack">
         <p class="t-body">This phone holds a token and keys for the relay at <span class="mono" id="origin"></span>. Unpairing removes them, and using it again means pairing again.</p>
         <button id="unpair" class="btn">Unpair this phone</button>
       </div></div>
-    </details>
+    </div>
     </div>
 
     <!-- Inside the main view, so it is not there while pairing, loading or in the browser. -->
     <nav class="tabbar" aria-label="Pages">
       <button id="tab-needs" type="button" aria-current="page">
         <span class="tabbar__i" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13.5 6.5 5h11L20 13.5V19H4zM4 13.5h4.5L10 16h4l1.5-2.5H20"/></svg><span class="tabbar__mark" hidden></span></span>
-        <span>Needs you<span class="unseen"></span></span>
+        <span class="tabbar__t">Needs you</span>
+        <small class="unseen"></small>
       </button>
       <button id="tab-sessions" type="button">
         <span class="tabbar__i" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5h17v14h-17zM7 9.5l3 2.5-3 2.5M12.5 15H17"/></svg><span class="tabbar__mark" hidden></span></span>
-        <span>Sessions<span class="unseen"></span></span>
+        <span class="tabbar__t">Sessions</span>
+        <small class="unseen"></small>
       </button>
       <button id="tab-projects" type="button">
         <span class="tabbar__i" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6h6l2 2.5h9V19h-17z"/></svg><span class="tabbar__mark" hidden></span></span>
-        <span>Projects<span class="unseen"></span></span>
+        <span class="tabbar__t">Projects</span>
+        <small class="unseen"></small>
       </button>
       <button id="tab-settings" type="button">
         <span class="tabbar__i" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4"/></svg><span class="tabbar__mark" hidden></span></span>
-        <span>Settings<span class="unseen"></span></span>
+        <span class="tabbar__t">Settings</span>
+        <small class="unseen"></small>
       </button>
     </nav>
   </section>

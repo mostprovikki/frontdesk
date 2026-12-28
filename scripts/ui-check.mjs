@@ -209,6 +209,68 @@ const openCard = async (id) => {
 };
 const openCards = () => page.$$eval('#items > .card', (cs) => cs.filter((c) => c.querySelector('.card__body').checkVisibility()).map((c) => c.id));
 
+// Every page at the sizes of README's phones and tablets, upright and on their side. The size of the
+// other checks is put back at the end.
+async function allSizes() {
+  const was = page.viewportSize(), wrong = [];
+  for (const [width, height] of [[320, 568], [390, 780], [667, 375], [844, 390], [820, 1180], [1180, 820]]) {
+    await page.setViewportSize({ width, height });
+    for (const name of ['needs', 'sessions', 'projects', 'settings']) {
+      await goTo(name);
+      const bad = await page.evaluate((wideNow) => {
+        const out = [], seen = (e) => e.checkVisibility() && e.getClientRects().length;
+        if (document.documentElement.scrollWidth > document.documentElement.clientWidth) out.push('wider than the screen');
+        for (const b of document.querySelectorAll('button, select')) {
+          const r = b.getBoundingClientRect();
+          if (!seen(b)) continue;
+          if (r.height < 44) out.push(`${b.id || b.textContent.trim()} is ${Math.round(r.height)}px high`);
+          if (r.left < 0 || r.right > innerWidth + 0.5) out.push(`${b.id || b.textContent.trim()} is outside`);
+          if (b.scrollWidth > b.clientWidth + 1) out.push(`${b.id || b.textContent.trim()} is cut`);
+        }
+        const bar = document.querySelector('.tabbar').getBoundingClientRect(), main = document.querySelector('.page:not([hidden])').getBoundingClientRect();
+        if (wideNow ? bar.left !== 0 || bar.right > main.left : bar.bottom !== innerHeight) out.push('the bar is in the wrong place');
+        return out;
+      }, width >= 640);
+      wrong.push(...bad.map((b) => `${width}x${height} ${name}: ${b}`));
+      await page.screenshot({ path: path.join(OUT, `size-${width}x${height}-${name}.png`) });
+    }
+  }
+  check('at six sizes every page fits and every button can be tapped', wrong.length === 0, wrong.join(' | ').slice(0, 600));
+  // On its side: the open item beside the list, with its two answers.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await openCard('d1');
+  const beside = await page.evaluate(() => {
+    const at = (q) => document.querySelector(q).getBoundingClientRect();
+    const list = at('#item-t1 .ask'), body = at('#item-d1 .card__body'), buttons = [...document.querySelectorAll('#item-d1 .card__body button')];
+    return { apart: body.left >= list.right - 1, top: Math.abs(body.top - at('#item-d1 .ask').top) < 2, buttons: buttons.filter((b) => b.checkVisibility()).length };
+  });
+  check('on its side the phone shows the open item beside the list, with Allow and Deny', beside.apart && beside.top && beside.buttons === 2, JSON.stringify(beside));
+  await page.click('#item-d1 > button');
+  check('on a wide screen a tap on the open item leaves it open', (await openCards()).join() === 'item-d1');
+  // A long list: the open item stays in view next to the line that was tapped.
+  await put({ ...SNAP, items: [...Array(12)].map((_, n) => ({ ...SNAP.items[2], id: `m${n}`, title: `Handed back: bead ${n}` })) });
+  await page.waitForSelector('#item-m11', { timeout: 8000 }).catch(() => {});
+  await page.click('#item-m11 > button', { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(200);
+  const far = await page.evaluate(() => { const r = document.querySelector('#item-m11 .card__body')?.getBoundingClientRect(); return r ? { top: Math.round(r.top), bottom: Math.round(r.bottom), high: innerHeight } : {}; });
+  check('in a long list the open item is in view beside the line that was tapped', far.top >= 0 && far.bottom <= far.high, JSON.stringify(far));
+  await page.screenshot({ path: path.join(OUT, 'size-long.png') });
+  // Turned back: the same page, the same item, the same typed reply.
+  await put(SNAP);
+  await page.waitForSelector('#item-t1', { timeout: 8000 }).catch(() => {});
+  await openCard('t1');
+  await page.fill('#item-t1 textarea', 'half a rep');
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForTimeout(200);
+  check('turning the phone keeps the page, the open item and a typed reply',
+    await visible(page, '#page-needs') && (await openCards()).join() === 'item-t1' && (await page.inputValue('#item-t1 textarea')) === 'half a rep', (await openCards()).join());
+  await page.fill('#item-t1 textarea', '');
+  await page.click('#item-t1 > button');
+  check('upright, a tap on the open item closes it', (await openCards()).length === 0, (await openCards()).join());
+  await page.setViewportSize(was);
+  await openCard('d1');
+}
+
 // The built page, as page.sh writes it, on a host that lets the phone keep every file for a year.
 async function builds() {
   const make = (name, change) => {
@@ -377,6 +439,7 @@ try {
   await page.waitForSelector('#item-d1', { timeout: 9000 }).catch(() => {});
   await page.screenshot({ path: path.join(OUT, '02-main.png'), fullPage: true });
   await page.screenshot({ path: path.join(OUT, '02-first.png') });
+  await allSizes();
   if (process.env.UI_ONLY === 'shots') throw Object.assign(new Error('only the first pictures were asked for'), { only: true });
   check('a sealed snapshot opens, and every earlier check passes on it', !!(await page.$('#item-d1')) && !(await visible(page, '#alert')), await text(page, '#alertText'));
   const held0 = await kept(page);
@@ -446,18 +509,18 @@ try {
   check('Projects lists each project', (await page.$$('#projects .row')).length === 5);
   check('usage shows', /46%/.test(await page.textContent('#usage')) && /12%/.test(await page.textContent('#usage')));
   check('the first look counts what needs you, what works and what runs', JSON.stringify(await page.$$eval('.over__n', (ns) => ns.map((n) => n.textContent))) === JSON.stringify(['4', '1', '2']), JSON.stringify(await page.$$eval('.over__n', (ns) => ns.map((n) => n.textContent))));
-  const lead = (await page.innerText('.lead')).trim();
+  const lead = (await page.innerText('#mainView .lead')).trim();
   check('the headline says in words how many things need you', lead === '4 things need you', lead);
   const painted = await page.$$eval('#overview .over__t', (els) => els.map((e) => getComputedStyle(e).backgroundColor));
   check('the two cards have the colour of the hour', painted.length === 2 && painted[0] === painted[1] && /^rgb\(/.test(painted[0])
     && painted[0] === await page.$eval('#overview .over__t', (e) => e.style.getPropertyValue('--b')), painted.join(' '));
-  check('branches waiting to be merged are listed', /Add the export button/.test(await page.textContent('#waiting').catch(() => '')) && /merged at the Mac/.test(await page.textContent('#waiting').catch(() => '')));
+  check('branches waiting to be merged are listed', /Add the export button/.test(await page.textContent('#waiting').catch(() => '')) && /Finished, to merge at the Mac 1/.test(await text(page, '#waitingSect h2')));
   check('a finished bead is a notice', (await page.$('#notices #item-f1')) !== null);
 
   // The bar and its four pages.
   const bar = await page.evaluate(() => {
     const r = document.querySelector('.tabbar').getBoundingClientRect();
-    return { high: r.height, gap: innerHeight - r.bottom, buttons: [...document.querySelectorAll('.tabbar button')].map((b) => b.innerText.split('\n').pop().split(',')[0]) };
+    return { high: r.height, gap: innerHeight - r.bottom, buttons: [...document.querySelectorAll('.tabbar button')].map((b) => b.querySelector('.tabbar__t').innerText) };
   });
   check('the bar is at the bottom of the screen, 58px high, with four buttons', bar.high === 58 && bar.gap === 0 && bar.buttons.join() === 'Needs you,Sessions,Projects,Settings', JSON.stringify(bar));
   const wrongPages = [];
@@ -491,6 +554,24 @@ try {
   });
   check('a sent reply lets the keyboard go', after.focus !== 'nudgeText', JSON.stringify(after));
   check('a sent reply leaves its note in view', !!after.note && after.top >= after.bar && after.bottom <= after.high, JSON.stringify(after));
+
+  // With nobody to write to there is one sentence and no form; a reply being typed keeps its form.
+  const busy = { ...SNAP, agents: SNAP.agents.map((a) => ({ ...a, status: 'working' })) };
+  await put(busy);
+  await page.waitForSelector('#nudgeBusy:not([hidden])', { timeout: 8000 }).catch(() => {});
+  check('with every session busy the reply form is not there and a sentence says when it is back', !(await visible(page, '#nudgeForm')) && /when it is idle or done/.test(await text(page, '#nudgeBusy')));
+  await page.screenshot({ path: path.join(OUT, '02-page-busy.png') });
+  await put(SNAP);
+  await page.waitForSelector('#nudgeForm:not([hidden])', { timeout: 8000 }).catch(() => {});
+  await page.selectOption('#nudgeTarget', 'w1:p3').catch(() => {});
+  await page.fill('#nudgeText', 'half a rep').catch(() => {});
+  await put(busy);
+  await see(page, '#nudgeSend', /busy/);
+  check('a reply being typed keeps its form and its session, and the button says why it is off',
+    (await page.inputValue('#nudgeTarget')) === 'w1:p3' && (await page.inputValue('#nudgeText')) === 'half a rep' && await page.isDisabled('#nudgeSend') && /busy/.test(await text(page, '#nudgeSend')), await text(page, '#nudgeSend'));
+  await page.fill('#nudgeText', '');
+  await put(SNAP);
+  await see(page, '#nudgeSend', /Send the reply/);
 
   // Mute.
   await goTo('settings');
@@ -641,15 +722,17 @@ try {
   // Empty.
   await put({ ...SNAP, items: [] });
   await page.waitForSelector('#items .blank', { timeout: 8000 }).catch(() => {});
-  check('the empty state says what happens next', /Nothing needs you/.test(await page.textContent('#items')) && /push/.test(await page.textContent('#items')));
-  const calm = (await page.innerText('.lead')).trim();
+  check('the empty state says what happens next', /You are done here/.test(await page.textContent('#items')) && /push/.test(await page.textContent('#items')));
+  const calm = (await page.innerText('#mainView .lead')).trim();
   check('with nothing open the headline has no number, and the count reads 0', calm === 'Nothing needs you' && (await page.textContent('#overNeed')) === '0' && !(await visible(page, '#overNeed')), calm);
   await page.screenshot({ path: path.join(OUT, '04-empty.png'), fullPage: true });
 
   // An answer leaves the phone as an envelope, with its own time and a counter above the last.
-  await put(SNAP);
+  await put({ ...SNAP, muteUntil: clock + 3600_000 });
   before = answers.length;
   await goTo('settings');
+  await page.waitForSelector('#muteResume:not([hidden])', { timeout: 8000 }).catch(() => {});
+  check('while pushes are muted Settings offers Resume and no other mute', !(await visible(page, '#muteHour')) && !(await visible(page, '#muteMorning')));
   const tapped = Date.now();
   await page.click('#muteResume');
   await lastAnswer(before + 1);
@@ -659,6 +742,9 @@ try {
     && inside?.action === 'policy.resume' && inside.sentAt >= tapped - 1000 && inside.sentAt <= Date.now() + 1000 && wire.sealed.n > counterOf(before),
     JSON.stringify(inside));
 
+  await put(SNAP);
+  await page.waitForSelector('#muteChoices:not([hidden])', { timeout: 8000 }).catch(() => {});
+
   // The first of two taps is slow on its way: the second waits for it.
   let slowed = false;
   await page.route('**/api/answer', async (route) => {
@@ -667,13 +753,13 @@ try {
   });
   const arrivedFrom = reached.length;
   await page.click('#muteHour');
-  await page.click('#muteResume');
+  await page.click('#muteMorning');
   const arrived = () => reached.slice(arrivedFrom).filter((e) => e.method === 'POST' && e.path === '/api/answer' && e.done);
   await until(() => arrived().length >= 2);
   await page.unroute('**/api/answer');
   const two = [];
-  for (const e of arrived()) { const sealed = JSON.parse(e.body).sealed; two.push({ n: sealed.n, action: (await opened(sealed))?.action }); }
-  check('two quick taps arrive in order', slowed && two.length === 2 && two[0].action === 'policy.mute' && two[1].action === 'policy.resume' && two[1].n > two[0].n, JSON.stringify(two));
+  for (const e of arrived()) { const sealed = JSON.parse(e.body).sealed; two.push({ n: sealed.n, ...(await opened(sealed)) }); }
+  check('two quick taps arrive in order', slowed && two.length === 2 && two[0].minutes === 60 && two[1].action === 'policy.mute' && two[1].n > two[0].n, JSON.stringify(two));
 
   // A result is the page's own only when it names the answer's counter.
   await put(SNAP);
@@ -759,7 +845,6 @@ try {
   await page.reload();
   await page.waitForSelector('#mainView:not([hidden])', { timeout: 9000 }).catch(() => {});
   await goTo('settings');
-  await page.click('.setup summary', { timeout: 5000 });
   await page.click('#unpair:has-text("Unpair this phone")', { timeout: 5000 });
   await page.waitForSelector('#pairView:not([hidden])', { timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(500);
