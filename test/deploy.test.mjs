@@ -72,7 +72,7 @@ test('every image is pinned', () => {
   for (const k of ['NODE_IMAGE', 'BARK_IMAGE']) {
     const m = env.match(new RegExp('^' + k + '=(\\S+)', 'm'));
     assert.ok(m, k + ' is named in versions.env');
-    assert.match(m[1], /:v?[0-9][\w.-]*$/, k + ' has an explicit version tag');
+    assert.match(m[1], /:v?[0-9][\w.-]*@sha256:[0-9a-f]{64}$/, k + ' has an explicit version tag and its digest, so a moved tag never runs');
     assert.doesNotMatch(m[1], /:latest$/);
   }
   const compose = read('deploy/compose.yaml');
@@ -506,12 +506,19 @@ test('page.sh refuses to build the page from files that differ from the commit',
 
 // Stand-ins for ssh, docker and curl. ssh runs the remote script here; docker and curl answer
 // from the values given.
-function checkFixture({ healthz = '200', root = '404', origin = '403', control = 0, search = 1, found = '', folder = true, inFolder = '' } = {}) {
+function checkFixture({ healthz = '200', root = '404', origin = '403', control = 0, search = 1, found = '', folder = true, inFolder = '', logs = {}, driver = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'fd-check-'));
   const bin = join(dir, 'bin'); mkdirSync(bin);
   const exe = (name, body) => { writeFileSync(join(bin, name), '#!/usr/bin/env bash\n' + body); chmodSync(join(bin, name), 0o755); };
   exe('ssh', 'shift\neval "$*"\n');
-  exe('docker', 'for a in "$@"; do [ "$a" = "-q" ] && exit "$FAKE_CONTROL"; done\n[ -n "$FAKE_FOUND" ] && printf \'%s\\n\' "$FAKE_FOUND"\nexit "$FAKE_SEARCH"\n');
+  // logs: what docker logs prints for a container, or null when it cannot be read.
+  const names = ['edge-caddy-1', 'frontdesk-relay-1', 'frontdesk-bark-1'];
+  mkdirSync(join(dir, 'logs'));
+  for (const n of names) {
+    if (logs[n] !== null) writeFileSync(join(dir, 'logs', n), logs[n] ?? 'a line\n');
+    writeFileSync(join(dir, 'logs', n + '.driver'), driver[n] ?? (n === 'frontdesk-bark-1' ? 'none' : 'json-file'));
+  }
+  exe('docker', 'L="' + join(dir, 'logs') + '"\nfor last in "$@"; do :; done\n[ "$1" = inspect ] && { cat "$L/$last.driver" 2>/dev/null; exit; }\n[ "$1" = logs ] && { [ "$(cat "$L/$last.driver")" = none ] && exit 1; cat "$L/$last" >&2; exit; }\nfor a in "$@"; do [ "$a" = "-q" ] && exit "$FAKE_CONTROL"; done\n[ -n "$FAKE_FOUND" ] && printf \'%s\\n\' "$FAKE_FOUND"\nexit "$FAKE_SEARCH"\n');
   exe('curl', 'code="$FAKE_ROOT"\nfor a in "$@"; do case "$a" in Origin:*) code="$FAKE_ORIGIN"; break ;; */healthz) code="$FAKE_HEALTHZ" ;; esac; done\nprintf \'%s\' "$code"\n');
   const home = join(dir, 'home'); mkdirSync(home);
   if (folder) { mkdirSync(join(home, 'frontdesk')); writeFileSync(join(home, 'frontdesk', 'file.txt'), 'nothing here ' + inFolder + '\n'); }
@@ -522,7 +529,7 @@ function checkFixture({ healthz = '200', root = '404', origin = '403', control =
 test('check.sh passes only when every check could run and found nothing', () => {
   const good = checkFixture();
   assert.equal(good.status, 0, good.stdout + good.stderr);
-  assert.equal(good.stdout.split('\n').filter((l) => l.startsWith('ok ')).length, 4, good.stdout);
+  assert.equal(good.stdout.split('\n').filter((l) => l.startsWith('ok ')).length, 5, good.stdout);
   const cases = [
     ['the search could not run', { search: 125 }, /could not run/],
     ['the volume holds no sealed snapshot to search', { control: 1 }, /no sealed snapshot/],
@@ -532,6 +539,10 @@ test('check.sh passes only when every check could run and found nothing', () => 
     ['the deploy folder is missing', { folder: false }, /frontdesk is missing/],
     ['another origin is answered', { origin: '200' }, /another origin/],
     ['the relay does not answer', { healthz: '000' }, /healthz/],
+    ['the marker is in the web server\'s log', { logs: { 'edge-caddy-1': 'x\nGET /marker-plum-7731\ny\n' } }, /marker was found.*edge-caddy-1/],
+    ['the marker is in the relay\'s log', { logs: { 'frontdesk-relay-1': 'marker-plum-7731' } }, /marker was found.*frontdesk-relay-1/],
+    ['bark keeps a log again and the marker is in it', { driver: { 'frontdesk-bark-1': 'json-file' }, logs: { 'frontdesk-bark-1': 'marker-plum-7731' } }, /marker was found.*frontdesk-bark-1/],
+    ['a log could not be read', { logs: { 'frontdesk-relay-1': null } }, /log of frontdesk-relay-1 could not be read/],
   ];
   for (const [what, opts, said] of cases) {
     const r = checkFixture(opts);
