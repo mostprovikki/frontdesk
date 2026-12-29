@@ -100,7 +100,7 @@ the line: test."
 - Close the test session and delete `.phone-test`. Then put your real folders into `folders`.
 - Say that the sitting is done. bark-server's own log is then turned off (decided 2026-12-24:
   that log holds each push's address, and so the Bark device key), and `deploy/deploy.sh` is run
-  once more.
+  once more. Done, 29 Dec, 23:24: the old log is gone, and a push still arrives at Bark.
 - The broker now runs as a service. `node bin/frontdesk.mjs service uninstall` removes it.
 - After a Node upgrade the service names a node that is gone and cannot start. `node
   bin/frontdesk.mjs service status` says so; run `service install` again.
