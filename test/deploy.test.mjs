@@ -95,9 +95,14 @@ test('bark-server gets a URL prefix from the environment and no published port',
   assert.doesNotMatch(c, /log_body|request_body/i);
 });
 
-test('every service has a cap on its log size', () => {
+test('every service has a cap on its log size, and bark keeps no log at all', () => {
   const s = services();
-  for (const n of Object.keys(s)) {
+  // bark-server writes every request's address and body to its output: the device key is in them.
+  assert.match(s.bark.join('\n'), /logging:\s*\n(\s*#.*\n)*\s*driver:\s*"?none"?\s*$/m, 'bark logs nowhere');
+  assert.doesNotMatch(s.bark.join('\n'), /json-file/);
+  const capped = Object.keys(s).filter(n => n !== 'bark');
+  assert.ok(capped.includes('relay'));
+  for (const n of capped) {
     const t = s[n].join('\n');
     assert.match(t, /logging:/, n + ' has logging');
     assert.match(t, /max-size:\s*"?\d+m"?/, n + ' caps the size');

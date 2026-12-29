@@ -41,11 +41,10 @@ services:
       edge:
         aliases:
           - frontdesk-bark
+    # No log: bark-server writes every request's address and body to its output, and the phone's
+    # device key is in them. To look into a fault, copy the relay's block here for that hour only.
     logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "7"
+      driver: "none"
 
 volumes:
   relay-data:
