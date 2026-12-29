@@ -47,7 +47,7 @@ export async function inviteCommand({ args, relay, relayUrl, page, dir, say }) {
     fs.writeFileSync(`${file}.tmp`, `${invite(token)}\n`, { mode: 0o600 });
     fs.renameSync(`${file}.tmp`, file);
     say(`The invite for ${what.name} is in ${file}`);
-    say('It is a secret: send it to them alone, in a private message. They also need access to the code, and the setup guide.');
+    say('It is a secret: send it to them alone, in a private message, together with the setup guide.');
     say('Delete the file once they have it.');
     return { ok: true };
   } catch (e) {

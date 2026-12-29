@@ -24,7 +24,7 @@ export default {
       ['A Claude account with Claude Code', 'Your sessions use your own plan. Frontdesk itself costs nothing.'],
       ['On the Mac: Homebrew, Node, herdr, git, the GitHub command line', 'herdr is the terminal that holds your sessions. Frontdesk sees a session only when it runs in herdr.'],
       ['On the phone: one new app, Bark', 'It shows the notifications. It is a free app from an independent maker, not from us. Its server learns that a push came and the address of your phone page, never what the push is about: a push says only "Test" and an id.'],
-      ['From your host: access to the code, and an invite', 'Your host is the person who runs the relay for you. The invite is a secret. Treat it like a password.'],
+      ['From your host: an invite', 'Your host is the person who runs the relay for you. The code is public, the invite is a secret. Treat it like a password.'],
     ],
     permissions: [
       ['iPhone', 'Notifications for Bark', 'Yes', 'Without it you hear nothing.'],
@@ -53,7 +53,7 @@ export default {
       id: 'use-mac', role: 'use', title: 'On the Mac: install and set up', steps: [
         { who: 'agent', title: 'Install the tools', text: 'No Homebrew yet? Get it from [brew.sh](https://brew.sh) first.', cmd: 'brew install node herdr git gh\nbrew install --cask claude-code', see: 'Both commands end without an error.' },
         { who: 'you', title: 'Sign in, once each', text: 'Log in to Claude in the first program and leave it with `/exit`. In the second, choose GitHub.com, then HTTPS, then Yes, then the web browser.', cmd: 'claude\ngh auth login', see: '`gh auth status` says you are logged in.' },
-        { who: 'agent', title: 'Get Frontdesk', text: 'Your host must have given your GitHub account access first.', cmd: `gh repo clone ${REPO}/frontdesk ~/frontdesk`, see: 'A folder named `frontdesk` in your home folder.' },
+        { who: 'agent', title: 'Get Frontdesk', text: 'The code is public, so you need no access from your host.', cmd: `gh repo clone ${REPO}/frontdesk ~/frontdesk`, see: 'A folder named `frontdesk` in your home folder.' },
         { who: 'agent', title: 'Make a sample project', text: 'Start with something you can afford to lose. Frontdesk sees only the folders you name, so your real projects stay out of it for now.', cmd: 'mkdir -p ~/frontdesk-test/hello', see: 'A folder `frontdesk-test` in your home folder, with an empty project `hello` in it.' },
         { who: 'you', title: 'Run the setup', text: 'It asks four things: your invite, the folder of your projects (answer `~/frontdesk-test`), the address from Bark, and whether a test push arrived. The two secrets stay hidden while you paste them.', cmd: 'cd ~/frontdesk\nnode bin/frontdesk.mjs setup', see: 'A push that says "Test", then the address of your phone page. Leave this window open.' },
       ],
@@ -100,7 +100,7 @@ export default {
     {
       id: 'change-tools', role: 'change', title: 'The tools and the code', intro: 'First do everything in "I want to use it", with one change: put the code in `~/mydevelopment/frontdesk`, not in `~/frontdesk`. The page checks look for the tools beside it.', steps: [
         { who: 'agent', title: 'Add the tools', text: 'LaunchBox needs Node 26 or newer. Its Touch ID helper is built on your Mac, with Apple\'s command line tools. `bd` keeps the list of tasks. If the first command says the tools are already installed, that is fine.', cmd: 'xcode-select --install\nbrew install beads\nnode --version', see: 'v26 or newer.' },
-        { who: 'agent', title: 'Get the other apps', text: 'LaunchBox is public. For the others your host must give your GitHub account access.', cmd: `cd ~/mydevelopment\ngh repo clone ${REPO}/LaunchBox\ngh repo clone ${REPO}/vps-edge\ngh repo clone ${REPO}/ai-skills skills`, see: 'Four folders side by side: `frontdesk`, `LaunchBox`, `vps-edge`, `skills`.' },
+        { who: 'agent', title: 'Get the other apps', text: 'LaunchBox is public. `vps-edge` and `ai-skills` are not: your host must give your GitHub account access to them.', cmd: `cd ~/mydevelopment\ngh repo clone ${REPO}/LaunchBox\ngh repo clone ${REPO}/vps-edge\ngh repo clone ${REPO}/ai-skills skills`, see: 'Four folders side by side: `frontdesk`, `LaunchBox`, `vps-edge`, `skills`.' },
       ],
     },
     {
@@ -123,7 +123,7 @@ export default {
         { who: 'agent', title: 'Work beside the running copy', text: 'The service runs from your main folder. Work in a copy of your own, so a half-done change never runs.', cmd: 'cd ~/mydevelopment/frontdesk\ngit worktree add .worktrees/my-change -b my-change' },
         { who: 'agent', title: 'Read before you write', text: 'The designs and plans are in `docs/superpowers/`. For the look of the phone page: `relay/web/system.css`, and `dense-product-ui` in the `skills` folder.' },
         { who: 'agent', title: 'Test first', text: 'Write the test, see it fail, then make it pass. After that, break the thing it guards and see the test fail again. A test that never failed proves nothing.' },
-        { who: 'you', title: 'Ask for a review', text: 'Push your branch and open a pull request. Nobody pushes to `main` directly.', cmd: 'git push -u origin my-change\ngh pr create' },
+        { who: 'you', title: 'Ask for a review', text: 'You push to a copy of the repo in your own GitHub account, and the pull request asks for your change from there.', cmd: 'gh repo fork --remote --remote-name fork\ngit push -u fork my-change\ngh pr create' },
       ],
       rules: [
         'The Mac side listens on nothing. It only asks the relay.',
@@ -144,7 +144,7 @@ export default {
     {
       id: 'change-host', role: 'change', title: 'Give Frontdesk to someone else', intro: 'You are their host then. They use your relay and your phone page, with a mailbox of their own that only their Mac and their phone can open. You need the server and the page of the part above. Before you begin, tell them the warning at the top about whoever hosts the page: that is you.', steps: [
         { who: 'you', title: 'Make their invite', text: '`jane` is one short word for the person.', cmd: 'cd ~/mydevelopment/frontdesk\nnode bin/frontdesk.mjs invite jane', see: 'The place of their invite: `~/.frontdesk/invites/jane.txt`.' },
-        { who: 'you', title: 'Give them three things', text: 'Access to the code on GitHub, their invite in a private message, and this guide. Then delete the file of the invite. Give read access only: whoever can push to the repo can run code on every Mac that updates from it.' },
+        { who: 'you', title: 'Give them two things', text: 'Their invite in a private message, and this guide. Then delete the file of the invite. They need no access to the repo, and it is safer to give none: whoever can push to it can run code on every Mac that updates from it.' },
         { who: 'you', title: 'Put up the demo, if they want a look first', text: 'It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to an address of its own, never the address of the real page. Make it again whenever you change the phone page.', cmd: 'deploy/demo.sh ~/Desktop/frontdesk-demo' },
         { who: 'you', title: 'See who uses your relay', text: 'It lists each person and the last report from their Mac, never what is in it. For a lost invite, add `--again` to the name: they get a new one and the old one stops. They run the setup again and paste it. If someone else may have the old one, remove the person and invite them anew: only that cuts off a phone that was paired with it.', cmd: 'node bin/frontdesk.mjs invite' },
         { who: 'you', title: 'When you change the page', text: 'Upload it before you push the code, because a page can show the reports of older versions, not of newer ones. You upload it once and everybody has it. Someone whose Mac runs a version that is too old for it sees on the phone how to update.' },

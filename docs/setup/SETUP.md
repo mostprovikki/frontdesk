@@ -23,7 +23,7 @@ Frontdesk connects your phone to a program that runs commands on your Mac. Know 
 - **A Claude account with Claude Code.** Your sessions use your own plan. Frontdesk itself costs nothing.
 - **On the Mac: Homebrew, Node, herdr, git, the GitHub command line.** herdr is the terminal that holds your sessions. Frontdesk sees a session only when it runs in herdr.
 - **On the phone: one new app, Bark.** It shows the notifications. It is a free app from an independent maker, not from us. Its server learns that a push came and the address of your phone page, never what the push is about: a push says only "Test" and an id.
-- **From your host: access to the code, and an invite.** Your host is the person who runs the relay for you. The invite is a secret. Treat it like a password.
+- **From your host: an invite.** Your host is the person who runs the relay for you. The code is public, the invite is a secret. Treat it like a password.
 
 ### What you will be asked to allow
 
@@ -75,7 +75,7 @@ Each step says who can do it. **[Agent]**: an agent can do it, or you. **[You]**
 
    You should see: `gh auth status` says you are logged in.
 
-6. **[Agent] Get Frontdesk.** Your host must have given your GitHub account access first.
+6. **[Agent] Get Frontdesk.** The code is public, so you need no access from your host.
 
    ```bash
    gh repo clone mostprovikki/frontdesk ~/frontdesk
@@ -185,7 +185,7 @@ First do everything in "I want to use it", with one change: put the code in `~/m
 
    You should see: v26 or newer.
 
-2. **[Agent] Get the other apps.** LaunchBox is public. For the others your host must give your GitHub account access.
+2. **[Agent] Get the other apps.** LaunchBox is public. `vps-edge` and `ai-skills` are not: your host must give your GitHub account access to them.
 
    ```bash
    cd ~/mydevelopment
@@ -272,10 +272,11 @@ Run them once before you change anything, so you know they pass on your Mac.
 
 12. **[Agent] Test first.** Write the test, see it fail, then make it pass. After that, break the thing it guards and see the test fail again. A test that never failed proves nothing.
 
-13. **[You] Ask for a review.** Push your branch and open a pull request. Nobody pushes to `main` directly.
+13. **[You] Ask for a review.** You push to a copy of the repo in your own GitHub account, and the pull request asks for your change from there.
 
    ```bash
-   git push -u origin my-change
+   gh repo fork --remote --remote-name fork
+   git push -u fork my-change
    gh pr create
    ```
 
@@ -329,7 +330,7 @@ You are their host then. They use your relay and your phone page, with a mailbox
 
    You should see: The place of their invite: `~/.frontdesk/invites/jane.txt`.
 
-19. **[You] Give them three things.** Access to the code on GitHub, their invite in a private message, and this guide. Then delete the file of the invite. Give read access only: whoever can push to the repo can run code on every Mac that updates from it.
+19. **[You] Give them two things.** Their invite in a private message, and this guide. Then delete the file of the invite. They need no access to the repo, and it is safer to give none: whoever can push to it can run code on every Mac that updates from it.
 
 20. **[You] Put up the demo, if they want a look first.** It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to an address of its own, never the address of the real page. Make it again whenever you change the phone page.
 

@@ -54,7 +54,7 @@ prints the path, never the invite. `--again` makes a new one, `--remove` ends it
 - **The page can.** Whoever controls the page's host could change its code to read messages or to answer for a
   person. Use a page only from someone you would let type into your sessions. Otherwise host both yourself.
 
-- Each update runs code from the host's repo on the guest's Mac, so guests get read access to it and nothing more.
+- Each update runs code from the host's repo on the guest's Mac, so nobody but the host may push to it. The repo is public (owner, 2026-12-30): a guest needs no access.
 
 ## Release order
 
