@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // frontdesk: reaches the owner on the phone when a coding agent on this Mac needs them.
 //
+//   frontdesk setup                        the first setup, step by step; run again to change an answer
+//   frontdesk update                       the newest version, and the service restarted
 //   frontdesk run                          the broker (polls herdr, LaunchBox, the relay; listens on nothing)
 //   frontdesk pair [--reset]               pair the phone (six letters to compare); --reset cuts the old phone off first
 //   frontdesk status                       what the broker last saw
@@ -13,6 +15,8 @@
 // notify, mute, hold and resume leave a file in the profile's spool for the running broker.
 // The profile folder is FRONTDESK_HOME (default ~/.frontdesk) plus /personal.
 import fs from 'node:fs';
+import os from 'node:os';
+import { Writable } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, profileDir } from '../src/config.mjs';
@@ -22,7 +26,7 @@ import { loadPairing } from '../src/pairing.mjs';
 import { quietRepeats } from '../src/quiet.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const USAGE = 'usage: frontdesk run | pair [--reset] | status | notify <urgent|normal|low> "<title>" | mute <minutes> | hold | resume | service install|uninstall|status';
+const USAGE = 'usage: frontdesk setup | update | run | pair [--reset] | status | notify <urgent|normal|low> "<title>" | mute <minutes> | hold | resume | service install|uninstall|status';
 const fail = (msg, code = 2) => { console.error(`frontdesk: ${msg}`); process.exit(code); };
 
 // The broker's relay token: the profile config, else the local relay's own config file when the
@@ -43,7 +47,7 @@ function brokerToken(cfg, stop = (msg) => fail(msg, 1)) {
 const publicUrl = (cfg) => String(cfg.publicUrl || '').replace(/\/+$/, '');
 
 async function runBroker(cfg) {
-  const [{ loadPolicy }, { createHerdr }, { createHerdrWatcher }, { createLaunchBox }, { createLaunchBoxWatcher },
+  const [{ loadPolicy }, { createHerdr }, { createHerdrWatcher }, { createLaunchBox, noLaunchBox }, { createLaunchBoxWatcher },
     { createItems }, { createAudit }, { createActions }, { createRelayClient }, { createBroker }, { sendBark }, { idleSeconds }] = await Promise.all([
     import('../src/policy.mjs'), import('../src/herdr.mjs'), import('../src/watch-herdr.mjs'), import('../src/launchbox.mjs'),
     import('../src/watch-launchbox.mjs'), import('../src/items.mjs'), import('../src/audit.mjs'), import('../src/actions.mjs'),
@@ -60,7 +64,7 @@ async function runBroker(cfg) {
   if (!cfg.folders.length) log(`no folders in ${cfg.file}: no session will be watched`);
   const herdr = createHerdr({ bin: cfg.herdrBin });
   const herdrWatcher = createHerdrWatcher({ herdr, cfg, graceSec: policy.deskGraceSec, minWorkSec: policy.minWorkSec });
-  const lb = createLaunchBox({ url: cfg.launchbox.url, tokenFile: cfg.launchbox.tokenFile });
+  const lb = cfg.launchbox ? createLaunchBox({ url: cfg.launchbox.url, tokenFile: cfg.launchbox.tokenFile }) : noLaunchBox();
   // On the very first run every row already there is the baseline; after that, a row that has no
   // item (it appeared while the broker was down) is raised.
   const firstRun = !fs.existsSync(cfg.itemsFile);
@@ -107,6 +111,58 @@ async function status(cfg) {
   console.log(lines.join('\n'));
 }
 
+// One line from the person. A hidden one is not shown while it is typed or pasted.
+function prompter() {
+  let quiet = false;
+  const output = new Writable({ write(chunk, enc, done) { if (!quiet) process.stdout.write(chunk, enc); done(); } });
+  const rl = readline.createInterface({ input: process.stdin, output, terminal: true, historySize: 0 });
+  const ask = (q, { hidden = false } = {}) => new Promise((resolve, reject) => {
+    const closed = () => { quiet = false; reject(new Error('stopped')); };
+    rl.once('close', closed);
+    rl.question(`${q} `, (line) => { rl.off('close', closed); if (hidden) { quiet = false; process.stdout.write('\n'); } resolve(line); });
+    quiet = hidden;
+  });
+  return { ask, close: () => rl.close() };
+}
+
+const serviceInstall = async (exec) => {
+  const out = await exec(process.execPath, [path.join(ROOT, 'bin', 'frontdesk.mjs'), 'service', 'install']);
+  if (out.code !== 0) throw new Error(`the service did not start: ${(out.stderr || out.stdout).trim()}`);
+};
+
+async function setup(args) {
+  if (args.length) fail('setup takes no arguments');
+  if (!process.stdin.isTTY || !process.stdout.isTTY) fail('setup asks questions and takes secrets: run it yourself, in a terminal', 1);
+  const [s, { run }, { sendBark, pushText }, { pairCommand }, { createRelayClient }] = await Promise.all([
+    import('../src/setup.mjs'), import('../src/exec.mjs'), import('../src/bark.mjs'), import('../src/pair.mjs'), import('../src/relay-client.mjs')]);
+  const exec = (file, argv) => run(file, argv, { timeoutMs: 60_000 });
+  const dir = profileDir(), p = prompter();
+  try {
+    const r = await s.runSetup({
+      home: os.homedir(), file: path.join(dir, 'config.json'), say: (l) => console.log(l), ask: p.ask,
+      missing: () => s.missingTools({ find: async (name) => (await exec('/usr/bin/which', [name])).code === 0 }),
+      launchboxThere: () => fs.existsSync(path.join(os.homedir(), '.launchbox', 'token')),
+      isPaired: async () => (await loadPairing(dir)) !== null,
+      push: (bark) => sendBark(bark, pushText()),
+      pair: () => {
+        const cfg = loadConfig();
+        return pairCommand({ relay: createRelayClient({ url: cfg.relay.url, token: brokerToken(cfg) }), dir: cfg.dir, ask: p.ask, say: (l) => console.log(l), pageUrl: cfg.publicUrl });
+      },
+      service: () => serviceInstall(exec),
+    });
+    process.exitCode = r.ok ? 0 : 1;
+  } finally { p.close(); }
+}
+
+async function update(args) {
+  if (args.length) fail('update takes no arguments');
+  const [{ runUpdate }, { run }, svc] = await Promise.all([import('../src/update.mjs'), import('../src/exec.mjs'), import('../src/service.mjs')]);
+  const exec = (file, argv) => run(file, argv, { timeoutMs: 120_000 });
+  const there = (await svc.status({ exec })).state !== 'not installed';
+  const r = await runUpdate({ root: path.resolve(ROOT), exec, say: (l) => console.log(l), installed: () => there, restart: () => serviceInstall(exec) });
+  process.exitCode = r.ok ? 0 : 1;
+}
+
 async function pair(args) {
   const unknown = args.find((a) => a !== '--reset');
   if (unknown) fail(`pair: unknown argument ${unknown}`);
@@ -150,6 +206,8 @@ async function service(args) {
 
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
+  if (cmd === 'setup') return setup(args);
+  if (cmd === 'update') return update(args);
   if (cmd === 'pair') return pair(args);
   if (cmd === 'service') return service(args);
   // The service's log, cut before anything can fail: a broker that dies at start is restarted again and again.

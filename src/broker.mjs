@@ -37,7 +37,7 @@ export function createBroker({
   const state = loadState();
   if (state.muteUntil !== undefined) mute.until = state.muteUntil === 'hold' ? Infinity : Number(state.muteUntil) || 0;
 
-  let herdrState = 'ok', lbState = 'ok';
+  let herdrState = 'ok', lbState = lb.off ? 'off' : 'ok';
   // Whether LaunchBox's pause is frontdesk's own (from `hold`): only then may `resume` lift it.
   let heldLaunchBox = state.heldLaunchBox === true, launchboxPause = null;
   let projects = [], projectsKnown = false, usage = null;
@@ -276,12 +276,12 @@ export function createBroker({
         await actions.perform({ action: 'policy.mute', minutes: e.minutes });
       } else if (e?.type === 'hold') {
         mute.until = Infinity;
-        try { await lb.pause('hold'); heldLaunchBox = true; saveState(); } catch (err) { log(`hold: LaunchBox not paused (${err.message})`); }
+        if (!lb.off) try { await lb.pause('hold'); heldLaunchBox = true; saveState(); } catch (err) { log(`hold: LaunchBox not paused (${err.message})`); }
       } else if (e?.type === 'resume') {
         await actions.perform({ action: 'policy.resume' });
         if (heldLaunchBox) {
           try { await lb.pause('off'); heldLaunchBox = false; saveState(); } catch (err) { log(`resume: LaunchBox not resumed (${err.message})`); }
-        } else log('resume: LaunchBox\'s pause was not set by frontdesk, so it is left as it is');
+        } else if (!lb.off) log('resume: LaunchBox\'s pause was not set by frontdesk, so it is left as it is');
       }
     }
   }
@@ -367,6 +367,7 @@ export function createBroker({
   }
 
   async function refreshLaunchBox() {
+    if (lb.off) return;
     try {
       const p = await lb.projects();
       projects = (p?.projects || []).map((x) => ({

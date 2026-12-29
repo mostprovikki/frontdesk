@@ -9,7 +9,7 @@ import path from 'node:path';
 import { run } from '../src/exec.mjs';
 import { createHerdr } from '../src/herdr.mjs';
 import { createHerdrWatcher } from '../src/watch-herdr.mjs';
-import { createLaunchBox } from '../src/launchbox.mjs';
+import { createLaunchBox, noLaunchBox } from '../src/launchbox.mjs';
 import { createLaunchBoxWatcher } from '../src/watch-launchbox.mjs';
 import { createItems } from '../src/items.mjs';
 import { createAudit } from '../src/audit.mjs';
@@ -43,7 +43,7 @@ async function makePairing(dir, now) {
   return keys;
 }
 
-async function setup(t, { idleSec = 600, policy = {}, paired = true, relayWrap = (r) => r, publicUrl = 'https://fd.example.org' } = {}) {
+async function setup(t, { launchbox = true, idleSec = 600, policy = {}, paired = true, relayWrap = (r) => r, publicUrl = 'https://fd.example.org' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fd-broker-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const proj = path.join(root, 'proj');
@@ -82,7 +82,7 @@ async function setup(t, { idleSec = 600, policy = {}, paired = true, relayWrap =
   lbFake.set('POST /api/v2/projects/p1/beads/b-1/retry', { body: { ok: true, projectId: 'p1', beadId: 'b-1', runId: 'r3', jobId: 'j', capOverridden: false } });
   lbFake.set('PUT /api/pause', { body: { mode: 'hold' } });
   lbFake.set('GET /api/pause', { body: { mode: 'off', until: null, blocking: { schedule: false, manual: false }, stopping: [] } });
-  const lb = createLaunchBox({ url: lbFake.url, tokenFile: path.join(root, 'lbtoken') });
+  const lb = launchbox ? createLaunchBox({ url: lbFake.url, tokenFile: path.join(root, 'lbtoken') }) : noLaunchBox();
   const items = createItems({ file: cfg.itemsFile, now });
   const lbWatcher = createLaunchBoxWatcher({ lb, now, known: (k) => items.seen(k) });
 
@@ -1169,4 +1169,17 @@ test('with no page address a push carries no link', async (t) => {
   assert.equal(s.pushes.length, 1);
   const item = openItems(s)[0];
   assert.deepEqual(s.pushes[0], { title: 'Test', body: `Test ${item.id}`, group: 'test', level: 'timeSensitive' });
+});
+
+test('with LaunchBox switched off nothing asks for it, and nothing is said to be down', async (t) => {
+  const s = await setup(t, { launchbox: false });
+  s.blocked();
+  await s.at(0); await s.at(0, 'launchbox'); await s.at(30_000, 'launchbox'); await s.at(20_000);
+  const snap = s.broker.snapshot();
+  assert.equal(snap.launchbox, 'off');
+  assert.deepEqual([snap.projects, snap.waiting, snap.usage], [[], [], null]);
+  assert.equal(snap.items.length, 1, 'sessions work as before');
+  s.spool.put({ type: 'hold' }); await s.at(5000);
+  s.spool.put({ type: 'resume' }); await s.at(5000);
+  assert.ok(!s.logs.some((l) => /LaunchBox/.test(l)), s.logs.join(' | '));
 });

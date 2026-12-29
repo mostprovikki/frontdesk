@@ -1,0 +1,10 @@
+# The relay of one more person, for the server's shared Caddy. guest.sh fills the two placeholders in.
+__RELAY_NAME__ {
+	log {
+		output stdout
+	}
+	reverse_proxy frontdesk-__GUEST__-relay:8787 {
+		# The one header the relay reads for the client address (config: trustProxy).
+		header_up X-Forwarded-For {remote_host}
+	}
+}

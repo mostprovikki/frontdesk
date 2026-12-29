@@ -12,6 +12,12 @@ export class LaunchBoxError extends Error {
 const PAUSE_MODES = ['off', 'hold'];
 const seg = (v) => encodeURIComponent(String(v));
 
+// Stands in where the config says launchbox: false. Every request fails, and `off` says why nobody
+// should make one.
+export const noLaunchBox = () => new Proxy({ off: true }, {
+  get: (o, k) => (k === 'off' ? true : async () => { throw new LaunchBoxError(0, 'LaunchBox is switched off on this Mac'); }),
+});
+
 export function createLaunchBox({ url, tokenFile, fetchFn = fetch } = {}) {
   const base = String(url || '').replace(/\/+$/, '');
 

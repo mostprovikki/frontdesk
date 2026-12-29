@@ -538,7 +538,9 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
       setProjNote(id, NO_RESULT);
     }
     $('projCount').textContent = projects.length ? String(projects.length) : '';
-    if (!projects.length) box.replaceChildren(blank('No LaunchBox project in your folders', 'Projects registered in LaunchBox inside the profile folders show here.'));
+    if (!projects.length) box.replaceChildren(data.launchbox === 'off'
+      ? blank('LaunchBox is not on this Mac', 'Projects show here once LaunchBox is installed there. Your sessions work without it.')
+      : blank('No LaunchBox project in your folders', 'Projects registered in LaunchBox inside the profile folders show here.'));
     else {
       const c = h('div', { class: 'card' });
       // How an answer this page sent ended: the row says so, and a refusal frees its button.
@@ -599,7 +601,7 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
       return h('div', {}, h('div', { class: 'use__l' }, name, h('span', { class: 'mono', text: known ? `${pct}%` : 'unknown' })),
         h('div', { class: 'use__b' }, bar));
     };
-    $('usage').replaceChildren(...(u ? [meter('5 hours', u.fiveHour), meter('This week', u.sevenDay)] : [h('div', { class: 'use__l', text: 'Not known now' })]));
+    $('usage').replaceChildren(...(u ? [meter('5 hours', u.fiveHour), meter('This week', u.sevenDay)] : [h('div', { class: 'use__l', text: data.launchbox === 'off' ? 'Needs LaunchBox' : 'Not known now' })]));
     paintCards();
   }
 

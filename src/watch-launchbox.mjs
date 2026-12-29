@@ -31,6 +31,7 @@ export function createLaunchBoxWatcher({ lb, now = Date.now, known = null }) {
 
   async function tick() {
     const events = [];
+    if (lb.off) return events;
     let inbox, runs;
     try {
       inbox = await lb.inbox();

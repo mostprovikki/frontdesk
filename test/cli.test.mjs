@@ -157,3 +157,11 @@ test('service refuses an unknown action, and status with no LaunchAgent says not
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /not installed/);
 });
+
+test('setup without a terminal says to run it yourself, and writes nothing', (t) => {
+  const h = home(t);
+  const r = h.cli('setup');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /in a terminal/);
+  assert.ok(!fs.existsSync(path.join(h.dir, 'personal', 'config.json')));
+});

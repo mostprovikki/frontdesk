@@ -100,3 +100,10 @@ test('ensurePrivate sets mode 0600', (t) => {
   ensurePrivate(file);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 });
+
+test('launchbox: false in the config switches LaunchBox off', (t) => {
+  const home = tmp(t);
+  fs.mkdirSync(path.join(home, 'personal'));
+  fs.writeFileSync(path.join(home, 'personal', 'config.json'), JSON.stringify({ launchbox: false }));
+  assert.equal(loadConfig({ home }).launchbox, null);
+});

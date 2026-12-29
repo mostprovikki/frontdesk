@@ -47,7 +47,8 @@ export function loadConfig({ home, profile = 'personal' } = {}) {
     relay: { ...DEFAULTS.relay, ...raw.relay },
     publicUrl: raw.publicUrl || '',
     bark: { ...DEFAULTS.bark, ...raw.bark },
-    launchbox: {
+    // false: this Mac has no LaunchBox, and nothing asks for it.
+    launchbox: raw.launchbox === false ? null : {
       url: raw.launchbox?.url || DEFAULTS.launchbox.url,
       tokenFile: expandHome(raw.launchbox?.tokenFile || DEFAULTS.launchbox.tokenFile),
     },
