@@ -53,7 +53,7 @@ const MUTANTS = [
   { name: 'actions: the hold time is not compared on a lift', file: 'src/actions.mjs',
     find: 'if (p.heldAt !== heldAt)', to: 'if (false)' },
   { name: 'actions: the phone switch is not checked before a lift', file: 'src/actions.mjs',
-    find: 'if (p.phoneMayUnhold !== true)', to: 'if (false)' },
+    find: "if (action === 'project.unhold' && p.phoneMayUnhold !== true)", to: 'if (false)' },
   { name: 'actions: a Hold that names a hold time is accepted', file: 'src/actions.mjs',
     find: "if (action === 'project.hold' && heldAt !== null)", to: 'if (false)' },
   { name: 'launchbox: a lift sends atMac', file: 'src/launchbox.mjs',
