@@ -28,13 +28,13 @@ export function demoState(now) {
       { id: 'p2', name: 'trail-maps', state: 'active', running: 0, ready: 2, heldAt: null, phoneMayUnhold: false },
       { id: 'p3', name: 'band-website', state: 'active', running: 0, ready: 1, heldAt: iso(130 * MIN), phoneMayUnhold: true },
       { id: 'p4', name: 'photo-sorter', state: 'paused', running: 0, ready: 0, heldAt: null, phoneMayUnhold: false },
-    ],
+    ].map((p) => ({ ...p, runs: [] })),
     items: [
       { id: 'd1', kind: 'dialog', title: 'Do you want to run npm install date-kit?', detail: DIALOG, actions: ['dialog.allow', 'dialog.deny'], cls: 'normal', created: now - 1 * MIN, state: 'open', agentId: 'w1:p1' },
       { id: 't1', kind: 'turn', title: 'garden-diary: asks you something', detail: 'The watering page works, and its 14 tests pass.\n\nShould the reminder come at 7:00 or at 18:00?', actions: ['session.reply'], cls: 'normal', created: now - 3 * MIN, state: 'open', agentId: 'w1:p2' },
-      { id: 'b1', kind: 'bead', title: 'Handed back: Show the trail length in miles', detail: 'I could not finish. Two tests expect kilometres, and the task does not say which one is right.', actions: ['bead.retry', 'bead.skip'], cls: 'normal', created: now - 12 * MIN, state: 'open' },
-      { id: 'r1', kind: 'run', title: 'Run failed: nightly backup', detail: 'status: timeout after 30 minutes', actions: [], cls: 'low', created: now - 200 * MIN, state: 'open' },
-    ].map((i) => ({ ...i, code: `demo-${i.id}` })),
+      { id: 'b1', kind: 'bead', title: 'Handed back: Show the trail length in miles', detail: 'I could not finish. Two tests expect kilometres, and the task does not say which one is right.', actions: ['bead.retry', 'bead.skip'], cls: 'normal', created: now - 12 * MIN, state: 'open', projectId: 'p2' },
+      { id: 'r1', kind: 'run', title: 'Run failed: nightly backup', detail: 'status: timeout after 30 minutes', actions: ['item.clear'], cls: 'low', created: now - 200 * MIN, state: 'open' },
+    ].map((i) => ({ projectId: null, ...i, code: `demo-${i.id}` })),
     recent: [
       { id: 'x1', kind: 'dialog', title: 'Do you want to run npm test?', state: 'answered', answer: 'dialog.allow', result: 'done', closedAt: now - 41 * MIN },
       { id: 'x2', kind: 'dialog', title: 'Do you want to create notes.md?', state: 'desk', answer: null, result: null, closedAt: now - 75 * MIN },
@@ -56,13 +56,14 @@ const agent = (s, id, status, now) => {
   const a = s.agents.find((x) => x.id === id);
   if (a) Object.assign(a, { status, seq: a.seq + 1, sinceMs: now });
 };
-const raise = (s, item) => { if (!s.items.some((i) => i.id === item.id)) s.items.unshift({ state: 'open', cls: 'normal', code: `demo-${item.id}`, ...item }); };
+const raise = (s, item) => { if (!s.items.some((i) => i.id === item.id)) s.items.unshift({ state: 'open', cls: 'normal', projectId: null, code: `demo-${item.id}`, ...item }); };
 
 // What happens by itself: a session works for a while after an answer, and a new question arrives.
 export function demoTick(s, now) {
   const due = s.later.filter((l) => l.at <= now);
   s.later = s.later.filter((l) => l.at > now);
   for (const l of due) {
+    if (l.stopped) { const p = s.projects.find((x) => x.id === l.stopped); if (p) Object.assign(p, { runs: [], running: 0 }); continue; }
     agent(s, l.agentId, l.status, now);
     if (l.item) raise(s, { ...l.item, created: now });
   }
@@ -74,18 +75,26 @@ export function demoAnswer(s, a, now) {
   const act = a.action;
   if (act === 'policy.mute') { s.muteUntil = now + a.minutes * MIN; return ok(); }
   if (act === 'policy.resume') { s.muteUntil = 0; return ok(); }
-  if (act === 'project.hold' || act === 'project.unhold') {
+  if (act === 'project.hold' || act === 'project.unhold' || act === 'project.stop') {
     const p = s.projects.find((x) => x.id === a.projectId);
     if (!p) return no(404, 'no such project');
     if (act === 'project.hold') {
       if (p.heldAt) return no(409, 'the project is already on hold');
       p.heldAt = new Date(now).toISOString();
+      if (p.running) p.runs = [{ id: `run-${p.id}`, title: 'Draw the watering calendar', startedAt: new Date(now - 6 * MIN).toISOString(), stopping: false }];
       return ok();
     }
     if (!p.heldAt) return no(409, 'the project is not on hold');
     if (p.heldAt !== a.heldAt) return no(409, 'the hold changed');
+    if (act === 'project.stop') {
+      const r = p.runs.find((x) => x.id === a.runId && !x.stopping);
+      if (!r) return no(409, 'the bead is no longer running');
+      r.stopping = true;
+      s.later.push({ at: now + 8_000, stopped: p.id });
+      return ok();
+    }
     if (!p.phoneMayUnhold) return no(403, 'this hold can be lifted only at the Mac');
-    p.heldAt = null;
+    Object.assign(p, { heldAt: null, runs: [] });
     return ok();
   }
   if (act === 'session.reply' && a.agentId) { // "Say something to a session"

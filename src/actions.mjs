@@ -5,6 +5,7 @@ import { inProfile } from './config.mjs';
 import { parseDialog } from './dialog.mjs';
 import { MAX_PROMPT } from './herdr.mjs';
 import { maskSecrets, clip } from './mask.mjs';
+import { liveBeadRuns } from './launchbox.mjs';
 import { handBacks } from './watch-launchbox.mjs';
 
 // LaunchBox's refusal codes for "retry now", copied from RETRY_REFUSALS in its lib/projects.js:30.
@@ -14,7 +15,7 @@ export const RETRY_NOT_NOW = Object.freeze(['project-not-active', 'project-held'
 
 export const ACTIONS = Object.freeze([
   'dialog.allow', 'dialog.deny', 'session.reply', 'bead.retry', 'bead.skip', 'run.stop', 'policy.mute', 'policy.resume',
-  'project.hold', 'project.unhold',
+  'project.hold', 'project.unhold', 'project.stop', 'item.clear',
 ]);
 
 // `extra` rides along to the audit line: LaunchBox's refusal code (`lbCode`), the project of a project action.
@@ -144,13 +145,22 @@ export function createActions({ herdr, lb, items, cfg, mute, audit, now = Date.n
     return OK();
   }
 
-  // Hold one LaunchBox project, or lift its hold. A project row is not an item, so there is no
+  // A notice asks nothing of the owner: Clear closes it, and that is all it does.
+  function clear({ id, action, code }) {
+    const c = items.check({ id, action, code });
+    if (!c.ok) return res(false, c.status, c.error);
+    items.close(c.item.id, 'answered', { action, ok: true });
+    return OK();
+  }
+
+  // Hold one LaunchBox project, lift its hold, or stop one bead that still runs in a held one. A project row is not an item, so there is no
   // one-time code: the answer names the project and the hold time the page showed, and LaunchBox
   // is read again just before acting. `atMac` is never sent, so no Touch ID sheet can be raised.
-  async function project({ action, projectId, heldAt = null }) {
+  async function project({ action, projectId, heldAt = null, runId = null }) {
     if (typeof projectId !== 'string' || !projectId || projectId.length > 128) return res(false, 400, 'no project named');
     if (action === 'project.hold' && heldAt !== null) return res(false, 400, 'a Hold names no hold time');
-    if (action === 'project.unhold' && (typeof heldAt !== 'string' || !heldAt)) return res(false, 400, 'no hold time named');
+    if (action === 'project.stop' && (typeof runId !== 'string' || !runId || runId.length > 128)) return res(false, 400, 'no run named');
+    if (action !== 'project.hold' && (typeof heldAt !== 'string' || !heldAt)) return res(false, 400, 'no hold time named');
     let list;
     try {
       list = (await lb.projects())?.projects || [];
@@ -166,13 +176,19 @@ export function createActions({ herdr, lb, items, cfg, mute, audit, now = Date.n
     } else {
       if (!p.heldAt) return res(false, 409, 'the project is not on hold', at);
       if (p.heldAt !== heldAt) return res(false, 409, 'the hold changed', at);
-      if (p.phoneMayUnhold !== true) return res(false, 403, 'this hold can be lifted only at the Mac', at);
+      if (action === 'project.unhold' && p.phoneMayUnhold !== true) return res(false, 403, 'this hold can be lifted only at the Mac', at);
     }
+    const ended = () => res(false, 409, 'the bead is no longer running', at);
     try {
-      if (action === 'project.hold') await lb.holdProject(projectId);
+      if (action === 'project.stop') {
+        // Only on a held project: LaunchBox starts a stopped bead again where nothing holds it.
+        if (!(await liveBeadRuns(lb)).some((r) => r.id === runId && r.projectId === projectId)) return ended();
+        await lb.stopRun(runId);
+      } else if (action === 'project.hold') await lb.holdProject(projectId);
       else await lb.unholdProject(projectId);
     } catch (e) {
       if (e.code === 'unhold-needs-mac') return res(false, 403, 'this hold can be lifted only at the Mac', at);
+      if (action === 'project.stop' && (e.status === 404 || e.status === 409)) return ended();
       if (e.status === 404) return res(false, 409, 'LaunchBox no longer has the project', at);
       return res(false, 502, e.status ? `LaunchBox refused (${e.status})` : 'LaunchBox cannot be reached', at);
     }
@@ -191,7 +207,8 @@ export function createActions({ herdr, lb, items, cfg, mute, audit, now = Date.n
     if (action === 'dialog.allow' || action === 'dialog.deny') return dialog(req);
     if (action === 'session.reply') return reply(req);
     if (action === 'bead.retry' || action === 'bead.skip' || action === 'run.stop') return launchbox(req);
-    if (action === 'project.hold' || action === 'project.unhold') return project(req);
+    if (action === 'project.hold' || action === 'project.unhold' || action === 'project.stop') return project(req);
+    if (action === 'item.clear') return clear(req);
     if (action === 'policy.mute') return setMute(req);
     mute.until = 0; // policy.resume
     return OK();

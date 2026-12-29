@@ -66,7 +66,7 @@ async function setup(t, { status = 'blocked', seq = 7, paneText = DIALOG_PANE } 
 }
 
 test('the action list is fixed', () => {
-  assert.deepEqual([...ACTIONS].sort(), ['bead.retry', 'bead.skip', 'dialog.allow', 'dialog.deny', 'policy.mute', 'policy.resume', 'project.hold', 'project.unhold', 'run.stop', 'session.reply']);
+  assert.deepEqual([...ACTIONS].sort(), ['bead.retry', 'bead.skip', 'dialog.allow', 'dialog.deny', 'item.clear', 'policy.mute', 'policy.resume', 'project.hold', 'project.stop', 'project.unhold', 'run.stop', 'session.reply']);
 });
 
 test('allow sends exactly one key, 1', async (t) => {
@@ -613,4 +613,78 @@ test('a project action writes the project id to the audit line', async (t) => {
   heldP1(s, false);
   await lift(s);
   assert.deepEqual([s.auditLines().at(-1).action, s.auditLines().at(-1).projectId, s.auditLines().at(-1).status], ['project.unhold', 'p1', 403]);
+});
+
+// ---- Stop, on a held project only. Runs and jobs have the fields of LaunchBox's /api/runs and /api/jobs.
+const STOP = 'POST /api/runs/run-1/stop';
+const beadJob = (id, projectId) => ({ id, name: 'Fix the login', cwd: '/x', params: { _projectId: projectId, _beadId: 'b-1' } });
+function running(s, { heldAt = H, runs = [{ id: 'run-1', jobId: 'j1', status: 'running', meta: {} }], jobs = [beadJob('j1', 'p1')] } = {}) {
+  s.lbFake.set('GET /api/projects', { body: projectsBody([projectRow({ id: 'p1', name: 'p', path: s.proj, heldAt }), projectRow({ id: 'p2', name: 'q', path: s.proj, heldAt }), projectRow({ id: 'far', name: 'r', path: '/elsewhere', heldAt })]) });
+  s.lbFake.set('GET /api/runs', { body: { runs } });
+  s.lbFake.set('GET /api/jobs', { body: { jobs } });
+  s.lbFake.set(STOP, { status: 202, body: { id: 'run-1', status: 'running' } });
+}
+const stop = (s, over = {}) => s.actions.perform({ action: 'project.stop', projectId: 'p1', runId: 'run-1', heldAt: H, ...over });
+
+test('project.stop asks LaunchBox to stop a run of the held project', async (t) => {
+  const s = await setup(t);
+  for (const status of ['running', 'queued']) {
+    s.lbFake.requests.length = 0;
+    running(s, { runs: [{ id: 'run-1', jobId: 'j1', status, meta: {} }] });
+    assert.deepEqual(await stop(s), { ok: true, status: 200, error: null, projectId: 'p1' });
+    assert.deepEqual(writes(s), [STOP]);
+  }
+  assert.equal(s.auditLines().at(-1).projectId, 'p1');
+});
+
+test('project.stop is refused, and nothing is written, unless the project is held as the page showed and the run is its own', async (t) => {
+  const s = await setup(t);
+  const cases = [
+    [{ heldAt: null }, {}, 409, /not on hold/],
+    [{ heldAt: '2026-12-01T00:00:00.000Z' }, {}, 409, /hold changed/],
+    [{ runs: [] }, {}, 409, /no longer running/],
+    [{ runs: [{ id: 'run-1', jobId: 'j1', status: 'ok', meta: {} }] }, {}, 409, /no longer running/],
+    [{ jobs: [beadJob('j1', 'p2')] }, {}, 409, /no longer running/],
+    [{ jobs: [{ id: 'j1', name: 'nightly', cwd: '/x', params: { _projectId: 'p1' } }] }, {}, 409, /no longer running/],
+    [{ jobs: [] }, {}, 409, /no longer running/],
+    [{}, { projectId: 'far' }, 404, /no such project/],
+    [{}, { projectId: 'none' }, 404, /no such project/],
+    [{}, { runId: undefined }, 400, /no run named/],
+    [{}, { runId: 'x'.repeat(200) }, 400, /no run named/],
+    [{}, { heldAt: null }, 400, /no hold time/],
+  ];
+  for (const [state, over, status, why] of cases) {
+    running(s, state);
+    const r = await stop(s, over);
+    assert.equal(r.status, status, JSON.stringify([state, over])); assert.match(r.error, why);
+  }
+  assert.deepEqual(writes(s), []);
+});
+
+test('a run that ended just before the stop is 409, and a failing LaunchBox 502 or 503', async (t) => {
+  const s = await setup(t);
+  running(s);
+  for (const status of [404, 409]) {
+    s.lbFake.set(STOP, { status, body: { error: 'run is not active' } });
+    const r = await stop(s);
+    assert.equal(r.status, 409); assert.match(r.error, /no longer running/);
+  }
+  s.lbFake.set(STOP, { status: 500, body: { error: 'x' } });
+  assert.equal((await stop(s)).status, 502);
+  s.lbFake.set('GET /api/runs', { status: 500, body: { error: 'x' } });
+  assert.equal((await stop(s)).status, 502);
+});
+
+test('item.clear closes a notice and calls nothing; an item that does not offer it, or a wrong code, is refused', async (t) => {
+  const s = await setup(t);
+  const note = s.items.open({ key: 'note:1', kind: 'note', source: { type: 'local' }, title: 'Hello', actions: ['item.clear'] });
+  assert.equal((await s.actions.perform({ action: 'item.clear', id: note.id, code: 'wrong' })).status, 403);
+  assert.equal(s.items.get(note.id).state, 'open');
+  assert.equal((await s.actions.perform({ action: 'item.clear', id: note.id, code: note.code })).ok, true);
+  assert.equal(s.items.get(note.id).state, 'answered'); assert.equal(s.items.get(note.id).answer, 'item.clear');
+  assert.equal((await s.actions.perform({ action: 'item.clear', id: note.id, code: note.code })).status, 409);
+  const turn = s.items.open({ key: 'turn:1', kind: 'turn', source: { type: 'herdr' }, title: 'x', actions: ['session.reply'] });
+  assert.equal((await s.actions.perform({ action: 'item.clear', id: turn.id, code: turn.code })).status, 400);
+  assert.equal(s.items.get(turn.id).state, 'open');
+  assert.deepEqual(s.lbFake.requests, []);
 });

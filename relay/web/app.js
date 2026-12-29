@@ -250,7 +250,7 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
   // for one second after the card opened by itself ("early"). The button that opens it is never off.
   function setOff(el) {
     const off = 'locked' in el.dataset || 'early' in el.dataset;
-    for (const b of el.querySelector('.card__body').querySelectorAll('button, textarea')) b.disabled = off;
+    for (const b of el.querySelector('.card__body').querySelectorAll('button, textarea')) b.disabled = off || 'sent' in b.dataset;
   }
   function setLocked(el, on) {
     if (on) el.dataset.locked = ''; else delete el.dataset.locked;
@@ -340,6 +340,7 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
       body.append(h('p', { class: 't-meta', text: 'This dialog has a shape the laptop cannot read safely, so it is answered at the Mac only.' }));
     }
     body.append(note);
+    if (item.kind === 'bead') body.append(h('div', { class: 'card__proj' }));
     if (sent.has(item.id)) { lock(); note.textContent = sent.get(item.id).text; }
     return el;
   }
@@ -350,10 +351,43 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
     const notices = (data.items || []).filter(isNotice);
     show('noticesSect', notices.length > 0);
     $('noticeCount').textContent = notices.length ? String(notices.length) : '';
-    box.replaceChildren(...notices.map((i) => h('div', { class: 'row', id: `item-${i.id}` },
+    for (const [id, s] of cleared) {
+      const r = s.n && resultOf(data, s.n);
+      if (!notices.some((i) => i.id === id)) cleared.delete(id);
+      else if (r && !r.ok) cleared.set(id, { n: 0, text: `Not cleared: ${r.error || r.status}.` });
+      else if (s.n && !r && data.now - s.at > ANSWER_LIFE) cleared.set(id, { n: 0, text: NO_RESULT });
+    }
+    // A row that did not change is kept as it is, so a tap that lands during a refresh is not lost.
+    const old = new Map([...box.children].map((el) => [el.id, el]));
+    box.replaceChildren(...notices.map((i) => {
+      const said = `${i.detail ? `${i.detail} · ` : ''}${ago(i.created, data.now)} ago`, sig = JSON.stringify([i.title, said, i.actions, cleared.get(i.id)]);
+      const was = old.get(`item-${i.id}`);
+      if (was && was.dataset.sig === sig) return was;
+      const el = noticeRow(i, said);
+      el.dataset.sig = sig;
+      return el;
+    }));
+  }
+  const cleared = new Map(); // notice id -> { n, at, text }: the counter of a Clear on its way, 0 once it is over
+  function noticeRow(i, said) {
+    const note = h('span', { class: 't-meta note projrow__note', text: (cleared.get(i.id) || {}).text || '' });
+    const row = h('div', { class: 'row siderow', id: `item-${i.id}` },
       h('span', { class: 'cell' },
         h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: i.title })),
-        h('span', { class: 'cell__l2', text: `${i.detail ? `${i.detail} · ` : ''}${ago(i.created, data.now)} ago` })))));
+        h('span', { class: 'cell__l2', text: said })));
+    if ((i.actions || []).includes('item.clear')) {
+      const btn = h('button', { class: 'btn', text: 'Clear', 'aria-label': `Clear: ${i.title}` });
+      btn.disabled = !!(cleared.get(i.id) || {}).n;
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        const n = await post({ id: i.id, action: 'item.clear', code: i.code }, note);
+        cleared.set(i.id, { n, at: relayNow || Date.now(), text: note.textContent });
+        if (!n) btn.disabled = false;
+      });
+      row.append(btn);
+    }
+    row.append(note);
+    return row;
   }
 
   // Puts the cards in the box in this order and moves only those that must move: an element that is
@@ -418,6 +452,7 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
     const keep = new Map([...box.querySelectorAll(':scope > .card')].map((c) => [c.id, c]));
     box.style.setProperty('--n', String(items.length)); // the rows of the list on a wide screen
     place(box, items.map((item) => keep.get(`item-${item.id}`) || card(item, data.now, target)));
+    for (const item of items) renderCardProject(item, data);
     // An answer the broker refused unlocks its card and says why; one it carried out says so.
     for (const [id, s] of sent) {
       const r = resultOf(data, s.n);
@@ -463,18 +498,18 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
   const projSent = new Map(); // project id -> { n, at }: the counter of an answer on its way
   const projNote = new Map(); // project id -> { text, at }: the last line said about it
   const setProjNote = (id, text) => projNote.set(id, { text, at: relayNow || Date.now() });
-  let armed = null;           // { id, timer }: a one-way Hold waiting for its second tap
+  let armed = null;           // { id, key, timer }: a one-way Hold or a Stop waiting for its second tap
+  const armedButtons = (key) => [...document.querySelectorAll('button[data-arm]')].filter((b) => b.dataset.arm === key);
   const disarm = () => {
     if (!armed) return;
     clearTimeout(armed.timer);
-    const b = document.querySelector(`#projects button[data-hold="${CSS.escape(armed.id)}"]`);
-    if (b) b.textContent = 'Hold';
+    for (const b of armedButtons(armed.key)) b.textContent = b.dataset.word;
     armed = null;
   };
-  // A tap on any other button takes the armed Hold back.
+  // A tap on any other button takes the armed one back.
   document.addEventListener('click', (e) => {
     const b = e.target instanceof Element ? e.target.closest('button') : null;
-    if (armed && b && b.dataset.hold !== armed.id) disarm();
+    if (armed && b && b.dataset.arm !== armed.key) disarm();
   }, true);
   const since = (iso, now) => {
     const d = new Date(iso);
@@ -487,74 +522,102 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
   // them in the phone's own time, the way the row does.
   const localTimes = (text, now) => String(text || '').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z/g, (iso) => since(iso, now));
 
+  // A button that sends one answer about a project. `warn`: it takes a second tap, and this is what it
+  // says after the first. The same Hold can be on the project's row and on a card.
+  function projectButton(p, { key, word, warn = '', body }, note) {
+    const btn = h('button', { class: 'btn', text: warn && armed && armed.key === key ? warn : word, 'data-arm': key, 'data-word': word, 'data-taps': warn ? '2' : '1' });
+    if (projSent.has(p.id)) { btn.disabled = true; btn.dataset.sent = ''; }
+    btn.addEventListener('click', async () => {
+      if (warn && !(armed && armed.key === key)) {
+        disarm();
+        armed = { id: p.id, key, timer: setTimeout(disarm, 6000) };
+        for (const b of armedButtons(key)) b.textContent = warn;
+        return;
+      }
+      disarm();
+      btn.disabled = true;
+      btn.dataset.sent = '';
+      const n = await post(body, note);
+      setProjNote(p.id, note.textContent);
+      if (n) projSent.set(p.id, { n, at: relayNow || Date.now() }); else { btn.disabled = false; delete btn.dataset.sent; }
+    });
+    return btn;
+  }
+  const isHeld = (p) => typeof p.heldAt === 'string' && p.heldAt !== '';
+  // The one of Hold and Lift hold that the phone may do now, or null.
+  function holdButton(p, note) {
+    // The hold time goes back exactly as it came: the laptop compares the two strings.
+    if (isHeld(p)) return p.phoneMayUnhold === true ? projectButton(p, { key: `lift ${p.id}`, word: 'Lift hold', body: { action: 'project.unhold', projectId: p.id, heldAt: p.heldAt } }, note) : null;
+    if (p.state !== 'active' && p.state !== 'error') return null;
+    // Only the Mac could lift it: then it takes a second tap.
+    return projectButton(p, { key: `hold ${p.id}`, word: 'Hold', warn: p.phoneMayUnhold === true ? '' : ARMED, body: { action: 'project.hold', projectId: p.id, heldAt: null } }, note);
+  }
+  const projectSig = (p, data) => JSON.stringify([p, p.heldAt ? since(p.heldAt, data.now) : '', (projNote.get(p.id) || {}).text || '', projSent.has(p.id), armed && armed.id === p.id ? armed.key : '']);
+
+  // On a handed-back card: the Hold of its project, or why a retry would be refused.
+  function renderCardProject(item, data) {
+    const el = $(`item-${item.id}`), box = el && el.querySelector('.card__proj');
+    if (!box) return;
+    const p = item.projectId && (data.projects || []).find((x) => x.id === item.projectId);
+    const sig = p ? projectSig(p, data) : '';
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    if (!p) { box.replaceChildren(); return; }
+    const note = h('span', { class: 't-meta projnote', text: (projNote.get(p.id) || {}).text || '' });
+    const btn = holdButton(p, note);
+    box.replaceChildren(h('span', { class: 't-meta', text: isHeld(p)
+      ? `${p.name} is on hold, so a retry waits.${btn ? '' : ' Lift the hold at the Mac.'}`
+      : btn ? `Hold ${p.name}: nothing new starts there.` : `${p.name} is ${((PROJECT[p.state] || [])[1] || p.state || 'unknown').toLowerCase()}.` }), ...(btn ? [btn] : []), note);
+    setOff(el);
+  }
+
+  // The beads that still run in a held project, each with its Stop.
+  function stopRows(p, note) {
+    return (p.runs || []).map((r) => h('div', { class: 'stoprow' },
+      h('span', { class: 't-meta stoprow__t', text: r.title }),
+      r.stopping ? stateEl('info', 'Stopping')
+        : projectButton(p, { key: `stop ${r.id}`, word: 'Stop', warn: 'Stop: tap again', body: { action: 'project.stop', projectId: p.id, runId: r.id, heldAt: p.heldAt } }, note)));
+  }
+
   function projectRow(p, data) {
-    const held = typeof p.heldAt === 'string' && p.heldAt !== '';
+    const held = isHeld(p);
     const [cls, word] = held ? ['warn', `Held since ${since(p.heldAt, data.now)}`] : (PROJECT[p.state] || ['muted', p.state || 'Unknown']);
     const note = h('span', { class: 't-meta note projrow__note', text: (projNote.get(p.id) || {}).text || '' });
     const side = h('span', { class: 'projrow__side' }, stateEl(cls, word));
-    const send = async (btn, body) => {
-      btn.disabled = true;
-      const n = await post(body, note);
-      setProjNote(p.id, note.textContent);
-      if (n) projSent.set(p.id, { n, at: relayNow || Date.now() }); else btn.disabled = false;
-    };
-    let btn = null;
-    if (held && p.phoneMayUnhold === true) {
-      btn = h('button', { class: 'btn', text: 'Lift hold' });
-      // The hold time goes back exactly as it came: the laptop compares the two strings.
-      btn.addEventListener('click', () => send(btn, { action: 'project.unhold', projectId: p.id, heldAt: p.heldAt }));
-    } else if (held) {
-      side.append(h('span', { class: 't-meta', text: 'Lift at the Mac' }));
-    } else if (p.state === 'active' || p.state === 'error') {
-      const oneWay = p.phoneMayUnhold !== true; // only the Mac could lift it, so it takes a second tap
-      btn = h('button', { class: 'btn', text: armed && armed.id === p.id ? ARMED : 'Hold', 'data-hold': p.id, 'data-taps': oneWay ? '2' : '1' });
-      btn.addEventListener('click', () => {
-        if (oneWay && !(armed && armed.id === p.id)) {
-          disarm();
-          armed = { id: p.id, timer: setTimeout(disarm, 6000) };
-          btn.textContent = ARMED;
-          return;
-        }
-        disarm();
-        send(btn, { action: 'project.hold', projectId: p.id, heldAt: null });
-      });
-    }
-    if (btn) { btn.disabled = projSent.has(p.id); side.append(btn); }
+    const btn = holdButton(p, note);
+    if (btn) side.append(btn); else if (held) side.append(h('span', { class: 't-meta', text: 'Lift at the Mac' }));
     const running = `${p.running} ${held && p.running > 0 ? 'still running' : 'running'}`;
     return h('div', { class: 'row siderow projrow', id: `proj-${p.id}` },
       h('span', { class: 'cell' },
         h('span', { class: 'cell__l1' }, h('span', { class: 'row__n', text: p.name })),
         // Two parts, so a narrow row breaks after the dot and not inside a count.
         h('span', { class: 'cell__l2' }, h('span', { class: 'mono projrow__n', text: `${running} · ` }), h('span', { class: 'mono projrow__n', text: `${p.ready} ready` }))),
-      side, note);
+      side, ...stopRows(p, note), note);
+  }
+  // How each answer about a project ended, worked out before the cards and the rows are drawn: both
+  // say it. A line older than 10 minutes goes; a sent answer with no result by then frees its buttons.
+  function settleProjects(data) {
+    for (const [id, n] of projNote) if (data.now - n.at > ANSWER_LIFE) projNote.delete(id);
+    for (const [id, s] of projSent) {
+      const r = resultOf(data, s.n);
+      if (!r && data.now - s.at <= ANSWER_LIFE) continue;
+      projSent.delete(id);
+      setProjNote(id, !r ? NO_RESULT : r.ok ? `Done at ${hm(r.at)}.` : `Not done: ${localTimes(r.error, data.now) || `the laptop answered ${r.status}`}.`);
+    }
   }
   function renderProjects(data) {
     const box = $('projects');
     const projects = data.projects || [];
-    // A line older than 10 minutes goes; a sent answer with no result by then frees its button.
-    for (const [id, n] of projNote) if (data.now - n.at > ANSWER_LIFE) projNote.delete(id);
-    for (const [id, s] of projSent) {
-      if (resultOf(data, s.n) || data.now - s.at <= ANSWER_LIFE) continue;
-      projSent.delete(id);
-      setProjNote(id, NO_RESULT);
-    }
     $('projCount').textContent = projects.length ? String(projects.length) : '';
     if (!projects.length) box.replaceChildren(data.launchbox === 'off'
       ? blank('LaunchBox is not on this Mac', 'Projects show here once LaunchBox is installed there. Your sessions work without it.')
       : blank('No LaunchBox project in your folders', 'Projects registered in LaunchBox inside the profile folders show here.'));
     else {
       const c = h('div', { class: 'card' });
-      // How an answer this page sent ended: the row says so, and a refusal frees its button.
-      for (const [id, s] of projSent) {
-        const r = resultOf(data, s.n);
-        if (!r) continue;
-        projSent.delete(id);
-        setProjNote(id, r.ok ? `Done at ${hm(r.at)}.` : `Not done: ${localTimes(r.error, data.now) || `the laptop answered ${r.status}`}.`);
-      }
       // A row that did not change is kept as it is, so a tap that lands during a refresh is not lost.
       const old = new Map([...box.querySelectorAll('.projrow')].map((el) => [el.id, el]));
       for (const p of projects) {
-        const sig = JSON.stringify([p, p.heldAt ? since(p.heldAt, data.now) : '', (projNote.get(p.id) || {}).text || '', projSent.has(p.id), !!(armed && armed.id === p.id)]);
+        const sig = projectSig(p, data);
         const was = old.get(`proj-${p.id}`);
         const el = was && was.dataset.sig === sig ? was : projectRow(p, data);
         el.dataset.sig = sig;
@@ -639,7 +702,7 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
   }
 
   // ---- closed items, mute, warnings --------------------------------------------------------
-  const DONE = { 'dialog.allow': 'Allowed', 'dialog.deny': 'Denied', 'session.reply': 'Replied', 'bead.retry': 'Retried', 'bead.skip': 'Skipped', 'run.stop': 'Stopped' };
+  const DONE = { 'dialog.allow': 'Allowed', 'dialog.deny': 'Denied', 'session.reply': 'Replied', 'bead.retry': 'Retried', 'bead.skip': 'Skipped', 'run.stop': 'Stopped', 'item.clear': 'Cleared' };
   const CLOSED = {
     answered: (i) => ['ok', DONE[i.answer] ? `${DONE[i.answer]} from the phone` : 'Answered'],
     desk: () => ['muted', 'Answered at the desk'],
@@ -755,7 +818,7 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
         show('alert', false);
       }
       relayNow = data.now;
-      renderWarnings(data); renderOverview(data); renderItems(data); renderNotices(data); renderSessions(data); renderNudge(data);
+      renderWarnings(data); renderOverview(data); settleProjects(data); renderItems(data); renderNotices(data); renderSessions(data); renderNudge(data);
       renderProjects(data); renderMute(data); renderRecent(data); renderPages(data);
       rendered = true;
       view('mainView');

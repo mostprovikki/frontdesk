@@ -18,6 +18,23 @@ export const noLaunchBox = () => new Proxy({ off: true }, {
   get: (o, k) => (k === 'off' ? true : async () => { throw new LaunchBoxError(0, 'LaunchBox is switched off on this Mac'); }),
 });
 
+// The bead runs that have not ended: { id, projectId, title, startedAt, stopping }. A run names only its
+// job; the job's params name the project and the bead (LaunchBox, lib/projects.js). A job that is no
+// bead is left out. jobs: the list of lb.jobs(), where it was read already.
+export async function liveBeadRuns(lb, jobs = null) {
+  const list = jobs ?? (await lb.jobs())?.jobs ?? [];
+  const byId = new Map(list.map((j) => [j.id, j]));
+  const out = [];
+  for (const status of ['running', 'queued']) {
+    for (const r of (await lb.runs({ status, limit: 200 }))?.runs || []) {
+      const job = byId.get(r.jobId), p = job?.params;
+      if (r.status !== status || !p?._beadId || !p._projectId) continue;
+      out.push({ id: r.id, projectId: p._projectId, title: job.name || p._beadId, startedAt: r.startedAt ?? null, stopping: !!r.meta?.stopReason });
+    }
+  }
+  return out;
+}
+
 export function createLaunchBox({ url, tokenFile, fetchFn = fetch } = {}) {
   const base = String(url || '').replace(/\/+$/, '');
 

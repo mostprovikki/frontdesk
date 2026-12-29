@@ -13,6 +13,14 @@ const css = read('relay/web/system.css');
 const uiCheck = read('scripts/ui-check.mjs');
 const mutants = read('scripts/mutants.mjs');
 
+test('a notice that can be cleared is still a notice; a card with any other action is not', () => {
+  assert.equal(isNotice({ kind: 'note', actions: ['item.clear'] }), true);
+  assert.equal(isNotice({ kind: 'run', actions: [] }), true);
+  assert.equal(isNotice({ kind: 'bead', actions: ['bead.skip'] }), false);
+  assert.equal(isNotice({ kind: 'bead', actions: ['item.clear', 'bead.skip'] }), false);
+  assert.equal(isNotice({ kind: 'turn', actions: [] }), false);
+});
+
 test('every id that ui-check.mjs uses is in the page', () => {
   // '#item=...' and '#pair=...' are links, not ids.
   const used = [...new Set([...uiCheck.matchAll(/#([A-Za-z][\w-]*)(?![\w=-])/g)].map((m) => m[1]))];
@@ -285,6 +293,7 @@ function itemsPage({ hash = '', answer = async () => 7, wideNow = false } = {}) 
   assert.ok(helper && part, 'app.js has h() and its items part');
   const timers = [], sent = new Map(), posted = [], location = { hash };
   const page = new Function('$', 'document', 'location', 'sent', 'post', 'setTimeout', 'dialogLines', 'openItem', 'isNotice', 'wide', `
+    const renderCardProject = () => {}; // the Hold on a card: checked on the real page (scripts/ui-check.mjs)
     ${helper}
     const ANSWER_LIFE = 600000, NO_RESULT = 'No result came', relayNow = 1000, scrollBy = () => {};
     const show = (id, on) => { $(id).hidden = !on; };

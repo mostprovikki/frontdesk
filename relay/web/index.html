@@ -124,7 +124,9 @@
   .phone .snippet { border-radius: 11px; padding: 11px 12px; font-size: 11.5px; line-height: 1.6; }
   .snippet__l { display: block; min-height: 1.6em; }
   .snippet__rule { display: block; height: 1px; margin: 7px 0; background: var(--line-strong); }
-  .note:empty { display: none; }
+  .note:empty, .projnote:empty, .card__proj:empty { display: none; }
+  /* On a handed-back card: the Hold of its project, apart from the answers above it. */
+  .card__proj { display: grid; gap: 9px; padding-top: 14px; border-top: 1px solid var(--line); }
   .phone .blank { padding: 18px 20px; }
   .blank__icon { width: 20px; height: 20px; background: none; color: var(--ink-2); }
   .blank__icon svg { width: 20px; height: 20px; }
@@ -145,6 +147,10 @@
   .projrow .cell__l2 { row-gap: 2px; }
   .projrow__n { white-space: nowrap; }
   .projrow__note { grid-column: 1 / -1; }
+  /* A bead that still runs in a held project, with its Stop. */
+  .stoprow { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+  .stoprow__t { overflow-wrap: anywhere; }
+  .phone #notices .btn { height: 44px; padding: 0 14px; font-size: 13.5px; }
   .phone .projrow .btn { height: 44px; min-width: 92px; padding: 0 14px; font-size: 13.5px; }
 
   .muteline { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin: -6px 4px 14px; color: var(--ink-2); font-size: 14.5px; }

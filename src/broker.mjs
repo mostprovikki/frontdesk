@@ -12,6 +12,7 @@ import { parseDialog, stripAnsi } from './dialog.mjs';
 import { maskSecrets, clip } from './mask.mjs';
 import { classify, decide, digestDue } from './policy.mjs';
 import { inProfile, ensurePrivate } from './config.mjs';
+import { liveBeadRuns } from './launchbox.mjs';
 import { loadPairing } from './pairing.mjs';
 import { seal, open, nextCounter } from '../relay/web/seal.js';
 
@@ -46,6 +47,7 @@ export function createBroker({
   let heldLaunchBox = state.heldLaunchBox === true, launchboxPause = null;
   let projects = [], projectsKnown = false, usage = null;
   const pendingBeads = new Map(); // key -> bead event, until its project is known
+  let liveRuns = []; // the bead runs that have not ended, while a held project has one
   let jobs = new Map(), jobsKnown = false;
   const pendingRuns = new Map();  // key -> run event, until its job is known
   let since = Number(state.since) || 0;
@@ -131,7 +133,7 @@ export function createBroker({
         const source = { type: 'launchbox', projectId: ev.projectId, beadId: ev.beadId, branch: ev.branch, finished: true };
         openItem({
           key: ev.key, kind: 'bead', source, title: text(`Finished: ${ev.title}`),
-          detail: text(`Branch ${ev.branch} waits to be merged at the Mac.`), actions: [], cls: classify({ kind: 'bead', source }, policy),
+          detail: text(`Branch ${ev.branch} waits to be merged at the Mac.`), actions: ['item.clear'], cls: classify({ kind: 'bead', source }, policy),
         });
         continue;
       }
@@ -155,7 +157,7 @@ export function createBroker({
       if (!job || !job.inProfile) continue;
       openItem({
         key: ev.key, kind: 'run', source: { type: 'launchbox', runId: ev.runId, jobId: ev.jobId },
-        title: text(`Run failed: ${job.name || ev.jobId}`), detail: `status: ${ev.status}`, actions: [],
+        title: text(`Run failed: ${job.name || ev.jobId}`), detail: `status: ${ev.status}`, actions: ['item.clear'],
         cls: classify({ kind: 'run' }, policy), // a notice: the run has finished (owner, 2026-12-17)
       });
     }
@@ -275,7 +277,7 @@ export function createBroker({
   async function takeSpool() {
     for (const e of spool.take()) {
       if (e?.type === 'note' && NOTE_CLASSES.includes(e.cls) && typeof e.title === 'string' && e.title.trim()) {
-        openItem({ key: `note:${crypto.randomBytes(4).toString('hex')}`, kind: 'note', source: { type: 'local' }, title: text(e.title.trim().slice(0, 200)), detail: '', actions: [], cls: e.cls });
+        openItem({ key: `note:${crypto.randomBytes(4).toString('hex')}`, kind: 'note', source: { type: 'local' }, title: text(e.title.trim().slice(0, 200)), detail: '', actions: ['item.clear'], cls: e.cls });
       } else if (e?.type === 'mute') {
         await actions.perform({ action: 'policy.mute', minutes: e.minutes });
       } else if (e?.type === 'hold') {
@@ -298,11 +300,17 @@ export function createBroker({
       herdr: herdrState,
       launchbox: lbState,
       agents: herdrWatcher.agents(),
-      projects: projects.filter((p) => p.inProfile).map(({ id, name, state: st, running: r, ready, heldAt, phoneMayUnhold }) => ({ id, name, state: st, running: r, ready, heldAt, phoneMayUnhold })),
+      projects: projects.filter((p) => p.inProfile).map(({ id, name, state: st, running: r, ready, heldAt, phoneMayUnhold }) => ({
+        id, name, state: st, running: r, ready, heldAt, phoneMayUnhold,
+        // What can still be stopped, on a held project only.
+        runs: heldAt ? liveRuns.filter((x) => x.projectId === id).map((x) => ({ id: x.id, title: text(x.title), startedAt: x.startedAt, stopping: x.stopping })) : [],
+      })),
       usage,
       items: items.listOpen().map((i) => ({
         id: i.id, kind: i.kind, title: i.title, detail: i.detail, actions: i.actions, code: i.code, cls: i.cls || classify(i, policy),
         created: i.created, state: i.state,
+        // The card of a handed-back bead has the Hold of its project (known to be inside the folders).
+        projectId: i.kind === 'bead' ? i.source?.projectId ?? null : null,
       })),
       recent: items.recent(10).map((i) => ({
         id: i.id, kind: i.kind, title: i.title, state: i.state, answer: i.answer, result: i.result?.reason ?? (i.result?.ok === true ? 'done' : null), closedAt: i.closedAt,
@@ -360,9 +368,9 @@ export function createBroker({
       if (!Number.isFinite(sentAt)) r = { ok: false, status: 400, error: 'the answer has no time from the phone' };
       else if (sentAt - now() > CLOCK_AHEAD_MS) r = { ok: false, status: 400, error: 'the answer is dated ahead of this Mac: check the phone\'s clock' };
       else if (now() - (Number(ev.at) || 0) > ANSWER_MAX_AGE_MS || now() - sentAt > ANSWER_MAX_AGE_MS) r = { ok: false, status: 410, error: 'the answer is older than 10 minutes; answer again if it still applies' };
-      else r = await actions.perform({ id: str(a.id) ?? undefined, action, code: str(a.code), text: str(a.text), agentId: str(a.agentId) ?? undefined, agentSeq: num(a.agentSeq), minutes: num(a.minutes), projectId: str(a.projectId) ?? undefined, heldAt: str(a.heldAt) });
+      else r = await actions.perform({ id: str(a.id) ?? undefined, action, code: str(a.code), text: str(a.text), agentId: str(a.agentId) ?? undefined, agentSeq: num(a.agentSeq), minutes: num(a.minutes), projectId: str(a.projectId) ?? undefined, heldAt: str(a.heldAt), runId: str(a.runId) });
       // A hold that was set or lifted shows in the very next snapshot, not a LaunchBox tick later.
-      if (r.ok && (action === 'project.hold' || action === 'project.unhold')) await refreshLaunchBox();
+      if (r.ok && ['project.hold', 'project.unhold', 'project.stop'].includes(action)) await refreshLaunchBox();
       log(`answer ${String(action).slice(0, 40)}: ${r.status}${r.error ? ` ${r.error}` : ''}`);
       // How each answer ended goes into the snapshot, named by the answer's own counter, so the page can say so.
       answers.push({ n: o.n, ok: r.ok, status: r.status, error: r.error ?? null, at: now() });
@@ -387,7 +395,10 @@ export function createBroker({
       const j = await lb.jobs();
       jobs = new Map((j?.jobs || []).map((x) => [x.id, { name: x.name, inProfile: inProfile(cfg, x.cwd) }]));
       jobsKnown = true;
-    } catch { /* keep the last list */ }
+      // Asked only while something runs in a held project of the folders.
+      const wanted = projects.some((x) => x.inProfile && x.heldAt && x.running);
+      liveRuns = wanted ? await liveBeadRuns(lb, j?.jobs || []) : [];
+    } catch { liveRuns = []; /* the lists stay; a Stop is never offered on an old run */ }
     try {
       const u = await lb.usage();
       usage = u?.windows ? { fiveHour: u.windows.five_hour?.percent ?? null, sevenDay: u.windows.seven_day?.percent ?? null } : null;

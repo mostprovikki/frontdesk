@@ -262,7 +262,7 @@ test('4. a handed-back bead and a failed run give one push each; skip and retry 
   assert.deepEqual(bead.actions, ['bead.retry', 'bead.skip']);
   assert.equal(bead.detail, 'gates failed: password=[hidden]');
   assert.equal(runItem.title, 'Run failed: Nightly backup');
-  assert.deepEqual(runItem.actions, [], 'a failed run has finished: the card is a notice (owner, 2026-12-17)');
+  assert.deepEqual(runItem.actions, ['item.clear'], 'a failed run has finished: the card is a notice (owner, 2026-12-17)');
   await s.at(30_000, 'launchbox');
   assert.equal(s.pushes.length, 2, 'no second push');
 
@@ -521,7 +521,7 @@ test('the snapshot shows projects and usage from LaunchBox', async (t) => {
   const s = await setup(t);
   await s.at(0, 'launchbox');
   const snap = s.broker.snapshot();
-  assert.deepEqual(snap.projects, [{ id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2, heldAt: null, phoneMayUnhold: false }]);
+  assert.deepEqual(snap.projects, [{ id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2, heldAt: null, phoneMayUnhold: false, runs: [] }]);
   assert.deepEqual(snap.usage, { fiveHour: 46, sevenDay: 12 });
   assert.equal(snap.launchbox, 'ok');
 });
@@ -779,7 +779,7 @@ test('a finished bead is a low notice for the digest, and the snapshot lists wha
   const item = openItems(s).find((i) => i.kind === 'bead');
   assert.equal(item.title, 'Finished: Add the export button');
   assert.equal(item.cls, 'low');
-  assert.deepEqual(item.actions, [], 'merging stays at the Mac');
+  assert.deepEqual(item.actions, ['item.clear'], 'merging stays at the Mac');
   assert.equal(s.pushes.length, 0, 'low: only in the digest');
   assert.deepEqual(s.broker.snapshot().waiting, [{ projectName: 'notes-site', branch: 'bead/b-3', title: 'Add the export button' }]);
   assert.ok(!JSON.stringify(s.broker.snapshot()).includes('client secret roadmap'));
@@ -834,7 +834,7 @@ test('the snapshot carries heldAt and phoneMayUnhold, for in-profile projects on
     projectRow({ id: 'p2', name: 'client-app', path: s.secret, heldAt: HELD_AT, phoneMayUnhold: true }),
   ]) });
   await s.at(0, 'launchbox');
-  assert.deepEqual(s.broker.snapshot().projects, [{ id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2, heldAt: HELD_AT, phoneMayUnhold: true }]);
+  assert.deepEqual(s.broker.snapshot().projects, [{ id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2, heldAt: HELD_AT, phoneMayUnhold: true, runs: [] }]);
 });
 
 test('a Hold from the phone reaches LaunchBox, and the next snapshot shows the hold at once', async (t) => {
@@ -1206,4 +1206,42 @@ test('the made-up report of the demo has the fields of the real one', async (t) 
     for (const row of made[list]) assert.deepEqual(Object.keys(row).sort(), Object.keys(real[list][0]).sort(), list);
   }
   assert.deepEqual(Object.keys(made.usage).sort(), Object.keys(real.usage ?? { fiveHour: 0, sevenDay: 0 }).sort());
+});
+
+test('a held project lists the beads that still run; no other project does, and nothing outside the folders shows', async (t) => {
+  const s = await setup(t);
+  const HELD = '2026-12-18T09:00:00.000Z';
+  const row = (id, over) => ({ id, name: id, path: s.proj, state: 'active', readyCount: 0, leases: { held: 1 }, heldAt: HELD, phoneMayUnhold: true, ...over });
+  const job = (id, projectId, name) => ({ id, name, cwd: s.proj, params: { _projectId: projectId, _beadId: `b-${id}`, prompt: 'the whole prompt' } });
+  s.lbFake.set('GET /api/projects', { body: { projects: [row('p1'), row('p2', { heldAt: null }), row('p3', { path: s.secret }), row('p4', { leases: { held: 0 } })] } });
+  s.lbFake.set('GET /api/jobs', { body: { jobs: [job('j1', 'p1', 'Fix the login ghp_' + 'a'.repeat(36)), job('j2', 'p2', 'Second'), job('j3', 'p3', 'client secret roadmap'), { id: 'j4', name: 'Nightly', cwd: s.proj, params: {} }] } });
+  s.setRuns([
+    { id: 'r1', jobId: 'j1', status: 'running', startedAt: HELD, meta: {} }, { id: 'r5', jobId: 'j1', status: 'queued', startedAt: null, meta: { stopReason: 'stop requested' } },
+    { id: 'r0', jobId: 'j1', status: 'ok', meta: {} }, { id: 'r2', jobId: 'j2', status: 'running', meta: {} },
+    { id: 'r3', jobId: 'j3', status: 'running', meta: {} }, { id: 'r4', jobId: 'j4', status: 'running', meta: {} },
+  ]);
+  await s.at(0, 'launchbox');
+  const by = Object.fromEntries(s.broker.snapshot().projects.map((p) => [p.id, p.runs]));
+  assert.deepEqual(by, {
+    p1: [{ id: 'r1', title: 'Fix the login [hidden]', startedAt: HELD, stopping: false }, { id: 'r5', title: 'Fix the login [hidden]', startedAt: null, stopping: true }],
+    p2: [], p4: [],
+  });
+  assert.doesNotMatch(JSON.stringify(s.broker.snapshot()), /client secret roadmap|the whole prompt/);
+  // Runs that cannot be read are no reason to offer a Stop on old ones.
+  s.lbFake.set('GET /api/runs', { status: 500, body: { error: 'x' } });
+  await s.at(30_000, 'launchbox');
+  assert.deepEqual(s.broker.snapshot().projects.find((p) => p.id === 'p1').runs, []);
+});
+
+test('a notice offers Clear, a handed-back card names its project, and nothing else about its source leaves', async (t) => {
+  const s = await setup(t);
+  await s.at(0, 'launchbox');
+  s.spool.put({ type: 'note', cls: 'normal', title: 'Look at this' });
+  s.setRows([beadRow('p1', 'b-1', 'Fix the login')]);
+  await s.at(30_000, 'launchbox');
+  const { items } = s.broker.snapshot();
+  const note = items.find((i) => i.kind === 'note'), bead = items.find((i) => i.kind === 'bead');
+  assert.deepEqual(note.actions, ['item.clear']); assert.equal(note.projectId, null);
+  assert.equal(bead.projectId, 'p1'); assert.ok(!bead.actions.includes('item.clear'));
+  assert.ok(!('source' in bead));
 });

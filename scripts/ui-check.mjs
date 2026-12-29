@@ -119,7 +119,7 @@ const SNAP = {
   projects: [
     { id: 'p1', name: 'notes-site', state: 'active', running: 1, ready: 2, heldAt: null, phoneMayUnhold: false },
     { id: 'p2', name: 'api', state: 'paused', running: 0, ready: 0, heldAt: null, phoneMayUnhold: false },
-    { id: 'p3', name: 'reports', state: 'active', running: 1, ready: 0, heldAt: H1, phoneMayUnhold: true },
+    { id: 'p3', name: 'reports', state: 'active', running: 1, ready: 0, heldAt: H1, phoneMayUnhold: true, runs: [{ id: 'run-a', title: 'Fix the login', startedAt: H1, stopping: false }, { id: 'run-b', title: 'Rename the export', startedAt: H1, stopping: true }] },
     { id: 'p4', name: 'importer', state: 'active', running: 0, ready: 0, heldAt: H2, phoneMayUnhold: false },
     { id: 'p5', name: 'billing', state: 'error', running: 0, ready: 1, heldAt: null, phoneMayUnhold: false },
   ],
@@ -127,8 +127,8 @@ const SNAP = {
   items: [
     { id: 'd1', kind: 'dialog', title: 'Do you want to create sample.txt?', detail: BLOCK, actions: ['dialog.allow', 'dialog.deny'], code: code('a'), cls: 'normal', created: clock - 60_000, state: 'open' },
     { id: 't1', kind: 'turn', title: 'notes-site: asks you something', detail: '1\n2\n3\n\nWhich number do you prefer?', actions: ['session.reply'], code: code('b'), cls: 'normal', created: clock - 30_000, state: 'open' },
-    { id: 'b1', kind: 'bead', title: 'Handed back: Fix the login', detail: 'gates failed', actions: ['bead.retry', 'bead.skip'], code: code('c'), cls: 'normal', created: clock - 20_000, state: 'open' },
-    { id: 'r1', kind: 'run', title: 'Run failed: nightly-backup', detail: 'status: timeout', actions: [], code: code('d'), cls: 'normal', created: clock - 10_000, state: 'open' },
+    { id: 'b1', kind: 'bead', title: 'Handed back: Fix the login', detail: 'gates failed', actions: ['bead.retry', 'bead.skip'], code: code('c'), cls: 'normal', created: clock - 20_000, state: 'open', projectId: 'p5' },
+    { id: 'r1', kind: 'run', title: 'Run failed: nightly-backup', detail: 'status: timeout', actions: ['item.clear'], code: code('d'), cls: 'normal', created: clock - 10_000, state: 'open' },
     { id: 'f1', kind: 'bead', title: 'Finished: Add the export button', detail: 'Branch bead/b-3 waits to be merged at the Mac.', actions: [], code: code('f'), cls: 'low', created: clock - 4000, state: 'open' },
     { id: 'v1', kind: 'dialog', title: 'web: waits at the desk', detail: LONG, actions: [], code: code('e'), cls: 'normal', created: clock - 5000, state: 'open' },
   ],
@@ -530,7 +530,7 @@ try {
   // Beads and runs.
   const bb = await buttons('#item-b1 .card__body');
   check('a bead offers Retry and Skip', bb.some((t) => /^Retry/.test(t)) && bb.some((t) => /^Skip/.test(t)), JSON.stringify(bb));
-  check('a failed run is a notice without buttons', (await buttons('#item-r1')).length === 0 && /Run failed/.test(await page.textContent('#item-r1')));
+  check('a failed run is a notice with Clear as its one button', JSON.stringify(await buttons('#item-r1')) === '["Clear"]' && /Run failed/.test(await page.textContent('#item-r1')));
   check('a view-only item has no buttons but the one that opens it', (await page.$('#item-v1 .card__body')) !== null && (await buttons('#item-v1 .card__body')).length === 0);
   check('notices sit apart and are not counted as needing you',
     (await page.textContent('#needCount')).trim() === '4' && (await page.$('#notices #item-r1')) !== null && (await page.$('#items #item-r1')) === null);
@@ -620,7 +620,7 @@ try {
   check('a held row keeps its counts and says still running', /1 still running · 0 ready/.test(await rowText('p3')) && /Held since/.test(await rowText('p3')), (await rowText('p3')).slice(0, 140));
   check('a held row with the switch off has no button and says where to lift it', (await buttons('#proj-p4')).length === 0 && /lift at the Mac/i.test(await rowText('p4')), (await rowText('p4')).slice(0, 140));
   const tall = await page.$$eval('#projects button', (bs) => bs.map((b) => b.getBoundingClientRect().height));
-  check('project buttons are at least 44px tall', tall.length === 3 && tall.every((x) => x >= 44), tall.join(','));
+  check('project buttons are at least 44px tall', tall.length === 4 && tall.every((x) => x >= 44), tall.join(','));
   check('a project in error says Error and still offers Hold', /Error/.test(await rowText('p5')) && same(await buttons('#proj-p5'), ['Hold']), (await rowText('p5')).slice(0, 80));
 
   // The Projects section alone, cut from the full page so the fixed header does not cover its first row.
@@ -647,6 +647,21 @@ try {
     /Not done: the project is already on hold/.test(await rowText('p1')) && (await page.$eval('#proj-p1 button', (e) => !e.disabled).catch(() => false)), (await rowText('p1')).slice(0, 160));
 
   before = answers.length;
+  // Stop: only what still runs in a held project, and only at the second tap.
+  check('only a held project lists its running beads; one that is stopping has no button',
+    same(await buttons('#proj-p3'), ['Lift hold', 'Stop']) && /Fix the login/.test(await rowText('p3')) && /Rename the export\s*Stopping/.test(await rowText('p3')) && !(await page.$('#proj-p1 .stoprow')), JSON.stringify([await buttons('#proj-p3'), await rowText('p3')]));
+  await page.click('#proj-p3 .stoprow button').catch(() => {});
+  await page.waitForTimeout(300);
+  check('the first tap on Stop posts nothing and asks for a second', answers.length === before && same(await buttons('#proj-p3'), ['Lift hold', 'Stop: tap again']), JSON.stringify(await buttons('#proj-p3')));
+  await shot('02e-projects-stop.png');
+  await page.click('#proj-p3 .stoprow button').catch(() => {});
+  const stopped = await lastAnswer(before + 1);
+  check('the second tap posts project.stop with the run and the hold time as given', same(stopped, { action: 'project.stop', projectId: 'p3', runId: 'run-a', heldAt: H1 }), JSON.stringify(stopped));
+  await page.waitForFunction(() => /Sent at/.test(document.querySelector('#proj-p3')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  await put({ ...SNAP, answers: [{ n: counterOf(answers.length), ok: false, status: 409, error: 'the bead is no longer running', at: clock }] });
+  await page.waitForFunction(() => /Not done/.test(document.querySelector('#proj-p3')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  check('a refused Stop says why and frees the buttons', /no longer running/.test(await rowText('p3')) && await page.$$eval('#proj-p3 button', (bs) => bs.length === 2 && bs.every((b) => !b.disabled)));
+  before = answers.length;
   await page.click('#proj-p3 button').catch(() => {});
   const lifted = await lastAnswer(before + 1);
   check('Lift hold posts project.unhold with the hold time as given', same(lifted, { action: 'project.unhold', projectId: 'p3', heldAt: H1 }), JSON.stringify(lifted));
@@ -660,6 +675,43 @@ try {
   check('Hold with the switch on posts at one tap', same(once, { action: 'project.hold', projectId: 'p1', heldAt: null }), JSON.stringify(once));
   await shot('02d-projects-sent.png');
   await put(SNAP);
+
+  // Clear, on a notice.
+  await goTo('needs');
+  before = answers.length;
+  await page.click('#item-r1 button').catch(() => {});
+  const clearedAnswer = await lastAnswer(before + 1);
+  check('Clear posts item.clear with the code of the notice', same(clearedAnswer, { id: 'r1', action: 'item.clear', code: code('d') }), JSON.stringify(clearedAnswer));
+  check('a sent Clear cannot be sent twice', await page.$eval('#item-r1 button', (b) => b.disabled).catch(() => false));
+  await put({ ...SNAP, items: SNAP.items.filter((i) => i.id !== 'r1'), answers: [{ n: counterOf(answers.length), ok: true, status: 200, error: null, at: clock }] });
+  await page.waitForSelector('#item-r1', { state: 'detached', timeout: 8000 }).catch(() => {});
+  check('a cleared notice leaves the list', !(await page.$('#item-r1')) && !!(await page.$('#item-f1')));
+
+  // Hold, on the card of a handed-back bead: the same as on the row of its project.
+  await put(SNAP);
+  await openCard('b1');
+  const cardProj = async () => ((await page.textContent('#item-b1 .card__proj').catch(() => '')) || '');
+  check('a handed-back card offers the Hold of its project', same(await buttons('#item-b1 .card__body'), ['Retry now', 'Skip', 'Hold']) && /Hold billing/.test(await cardProj()), JSON.stringify([await buttons('#item-b1'), await cardProj()]));
+  before = answers.length;
+  await page.click('#item-b1 .card__proj button').catch(() => {});
+  await page.waitForTimeout(300);
+  check('on a card too, a Hold only the Mac can lift takes two taps', answers.length === before && (await buttons('#item-b1')).includes('Hold: only the Mac can lift it'));
+  await page.locator('#item-b1').screenshot({ path: path.join(OUT, '02f-card-hold.png') }).catch(() => {});
+  await page.click('#item-b1 .card__proj button').catch(() => {});
+  const cardHeld = await lastAnswer(before + 1);
+  check('the second tap on the card posts project.hold for its project', same(cardHeld, { action: 'project.hold', projectId: 'p5', heldAt: null }), JSON.stringify(cardHeld));
+  const inHold = (phoneMayUnhold, n = 0) => ({ ...SNAP, answers: n ? [{ n, ok: true, status: 200, error: null, at: clock }] : [], projects: SNAP.projects.map((p) => (p.id === 'p5' ? { ...p, heldAt: H2, phoneMayUnhold } : p)) });
+  await put(inHold(false, counterOf(answers.length)));
+  await page.waitForFunction(() => /at the Mac/.test(document.querySelector('#item-b1 .card__proj')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  check('a card of a held project the phone cannot lift says where to lift it', /billing is on hold/.test(await cardProj()) && /Lift the hold at the Mac/.test(await cardProj()) && /Done at/.test(await cardProj()) && same(await buttons('#item-b1 .card__body'), ['Retry now', 'Skip']), await cardProj());
+  await put(inHold(true));
+  await page.waitForSelector('#item-b1 .card__proj button', { timeout: 8000 }).catch(() => {});
+  before = answers.length;
+  await page.click('#item-b1 .card__proj button').catch(() => {});
+  const cardLifted = await lastAnswer(before + 1);
+  check('Lift hold on the card posts the hold time as given', same(cardLifted, { action: 'project.unhold', projectId: 'p5', heldAt: H2 }), JSON.stringify(cardLifted));
+  await put(SNAP);
+  await page.waitForFunction(() => /Hold billing/.test(document.querySelector('#item-b1 .card__proj')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
 
   // A refusal names LaunchBox's time in UTC; the page shows it in the phone's own time, like the row.
   before = answers.length;
@@ -696,9 +748,9 @@ try {
   await page.waitForFunction(() => /Sent at/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
   const cardOff = await page.$$eval('#item-b1 .card__body button',(bs) => bs.length > 0 && bs.every((b) => b.disabled));
   await jump();
-  await page.waitForFunction(() => /No result came/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 9000 }).catch(() => {});
+  await page.waitForFunction(() => /No result came/.test(document.querySelector('#item-b1 .note')?.textContent || ''), null, { timeout: 9000 }).catch(() => {});
   check('a sent card with no result works again after 10 minutes',
-    cardOff && (await page.$$eval('#item-b1 .card__body button',(bs) => bs.length > 0 && bs.every((b) => !b.disabled))) && /No result came/.test(await page.textContent('#item-b1')), (await page.textContent('#item-b1')).slice(-120));
+    cardOff && (await page.$$eval('#item-b1 .card__body button',(bs) => bs.length > 0 && bs.every((b) => !b.disabled))) && /No result came/.test(await page.textContent('#item-b1 .note')), await page.textContent('#item-b1 .note'));
 
   before = answers.length;
   await holdTwice('p5');

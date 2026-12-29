@@ -8,8 +8,9 @@ export const themeFor = (choice, phoneDark) => (choice === 'phone' ? (phoneDark 
 // The headline: how many things need the owner, in words.
 export const headline = (n) => (n === 0 ? 'Nothing needs you' : n === 1 ? '1 thing needs you' : `${n} things need you`);
 
-// A notice (a failed run, a note from the laptop) asks nothing of the owner, so it is not counted.
-export const isNotice = (i) => i.kind !== 'dialog' && i.kind !== 'turn' && !(i.actions || []).length;
+// A notice (a failed run, a note from the laptop) asks nothing of the owner, so it is not counted. It
+// can be cleared, and that is all.
+export const isNotice = (i) => i.kind !== 'dialog' && i.kind !== 'turn' && !(i.actions || []).some((a) => a !== 'item.clear');
 
 // The first word of the page while it loads.
 export const greeting = (hour) => (hour < 5 || hour >= 18 ? 'Good evening' : hour < 12 ? 'Good morning' : 'Good afternoon');

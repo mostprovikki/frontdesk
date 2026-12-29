@@ -84,3 +84,17 @@ test('the demo build says so and holds the pretend laptop; the real build holds 
     for (const f of readdirSync(path.join(dir, 'real'))) assert.ok(!/demo/i.test(text('real', f)), f);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('in the demo a held project shows what still runs, and Stop ends it', () => {
+  const s = demoState(T0), p = s.projects.find((x) => x.id === 'p1');
+  assert.deepEqual(p.runs, []);
+  assert.equal(demoAnswer(s, { action: 'project.hold', projectId: 'p1', heldAt: null }, T0).ok, true);
+  assert.equal(p.runs.length, 1);
+  const stop = { action: 'project.stop', projectId: 'p1', runId: p.runs[0].id, heldAt: p.heldAt };
+  assert.equal(demoAnswer(s, { ...stop, heldAt: 'x' }, T0).status, 409);
+  assert.equal(demoAnswer(s, stop, T0).ok, true);
+  assert.equal(p.runs[0].stopping, true);
+  assert.equal(demoAnswer(s, stop, T0).status, 409);
+  demoTick(s, T0 + 9_000);
+  assert.deepEqual([p.runs, p.running], [[], 0]);
+});
