@@ -221,6 +221,7 @@ export function createActions({ herdr, lb, items, cfg, mute, audit, now = Date.n
       audit?.write({
         action: typeof req.action === 'string' ? req.action.slice(0, 40) : null, id: req.id ?? null, agentId: req.agentId ?? null,
         minutes: req.minutes ?? null, textLength: typeof req.text === 'string' ? req.text.length : null,
+        runId: out.projectId && typeof req.runId === 'string' ? req.runId.slice(0, 128) : null,
         projectId: out.projectId ?? null, // set only once the project is known to be inside the profile
         ok: out.ok, status: out.status, error: out.error, lbCode: out.lbCode ?? null, // LaunchBox's refusal code
       });

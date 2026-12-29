@@ -38,6 +38,7 @@ for c in edge-caddy-1 frontdesk-relay-1 frontdesk-bark-1; do
   d=$(docker inspect -f "{{.HostConfig.LogConfig.Type}}" "$c" 2>/dev/null) || { echo "unread $c"; continue; }
   [ "$d" = none ] && continue
   l=$(docker logs "$c" 2>&1 | grep -cF -- "$m"; echo "${PIPESTATUS[0]}"); set -- $l
+  echo "lines $c $(docker logs "$c" 2>&1 | wc -l)"
   if [ "${2:-1}" != 0 ]; then echo "unread $c"; elif [ "${1:-1}" != 0 ]; then echo "inlog $c"; fi
 done'
 res="$(ssh "$host" "bash -s -- $(printf '%q' "$marker") $(printf '%q' "$NODE_IMAGE")" <<<"$remote")" || { echo "FAIL the ssh search could not run"; exit 1; }
@@ -47,10 +48,12 @@ case "${1:-}" in
   found)
     if [ "${2:-x}" = 0 ] && [ "${3:-x}" = 0 ]; then echo "ok   the marker is nowhere under ~/frontdesk or in the relay's volume"
     else echo "FAIL the marker was found (files: ${2:-?}, volume: ${3:-?})"; fail=1; fi
-    if [ -z "$logs" ]; then echo "ok   the marker is in no log of the web server, the relay or the push server"; fi
-    while read -r what name; do
+    # A container made a moment ago has a short log: the counts say how much was searched.
+    if ! grep -qE '^(inlog|unread) ' <<<"$logs"; then echo "ok   the marker is in no log of the web server, the relay or the push server"; fi
+    while read -r what name lines; do
       case "$what" in
         '') ;;
+        lines) echo "     searched $lines lines of $name" ;;
         inlog) echo "FAIL the marker was found in the log of $name"; fail=1 ;;
         *) echo "FAIL the log of $name could not be read"; fail=1 ;;
       esac

@@ -130,6 +130,12 @@ const MUTANTS = [
     find: '!p?._beadId || ', to: '' },
   { name: 'broker: the title of a running bead is not masked', file: 'src/broker.mjs',
     find: 'title: text(x.title), startedAt', to: 'title: x.title, startedAt' },
+  { name: 'actions: Clear works with any code', file: 'src/items.mjs',
+    find: 'if (!sameCode(code, item.code)) return', to: "if (action !== 'item.clear' && !sameCode(code, item.code)) return" },
+  { name: 'launchbox: a stopped bead is called finished', file: 'src/watch-launchbox.mjs',
+    find: 'w.branch && !w.handedBack)', to: 'w.branch)' },
+  { name: 'broker: a hold found by a refused retry shows only later', file: 'src/broker.mjs',
+    find: " || r.lbCode === 'project-held') await", to: ') await' },
   { name: 'setup: an invite for another relay keeps the old pairing', file: 'src/setup.mjs',
     find: '  if (moved) await cutOff();', to: '' },
 ];
@@ -186,6 +192,12 @@ if (args.length > 1 || (args.length === 1 && args[0] !== '--page')) {
 const page = args[0] === '--page';
 const list = page ? PAGE_MUTANTS : MUTANTS;
 const [command, commandArgs] = page ? ['node', ['scripts/ui-check.mjs']] : ['npm', ['test']];
+
+// A suite that is red with nothing broken would call every break caught.
+if (spawnSync(command, commandArgs, { cwd: ROOT, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } }).status !== 0) {
+  console.log(`${command} ${commandArgs.join(' ')} fails with nothing broken: fix that first`);
+  process.exit(1);
+}
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 let bad = 0;

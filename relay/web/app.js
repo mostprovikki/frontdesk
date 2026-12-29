@@ -566,7 +566,7 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
     const note = h('span', { class: 't-meta projnote', text: (projNote.get(p.id) || {}).text || '' });
     const btn = holdButton(p, note);
     box.replaceChildren(h('span', { class: 't-meta', text: isHeld(p)
-      ? `${p.name} is on hold, so a retry waits.${btn ? '' : ' Lift the hold at the Mac.'}`
+      ? `${p.name} is on hold: nothing starts there.${btn ? '' : ' Lift the hold at the Mac.'}`
       : btn ? `Hold ${p.name}: nothing new starts there.` : `${p.name} is ${((PROJECT[p.state] || [])[1] || p.state || 'unknown').toLowerCase()}.` }), ...(btn ? [btn] : []), note);
     setOff(el);
   }

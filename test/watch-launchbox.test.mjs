@@ -46,7 +46,7 @@ test('a new handed-back row gives one bead event', async (t) => {
   const evs = await s.watcher.tick();
   assert.deepEqual(evs, [{
     type: 'bead', key: 'bead:p1:b-2:r-b-2', projectId: 'p1', projectName: 'notes-site', beadId: 'b-2', runId: 'r-b-2',
-    title: 'Fix b-2', kind: 'stranded', reason: 'no completion marker', capped: false, until: null,
+    title: 'Fix b-2', kind: 'stranded', status: 'fail', reason: 'no completion marker', capped: false, until: null,
   }]);
   assert.deepEqual(await s.watcher.tick(), []);
 });
@@ -145,18 +145,20 @@ test('an older LaunchBox that says nothing about the cap gives capped null', asy
   assert.equal(ev.until, null);
 });
 
-test('a hand-back inside a waiting row gives a bead event beside the finished one (w47)', async (t) => {
+test('a hand-back inside a waiting row gives a bead event and no finished one (w47)', async (t) => {
   const s = await setup(t);
   await s.watcher.tick();
   s.setWaiting([waitRow('b-5', { capped: true, until: '2026-12-19T10:00:00.000Z' })]);
   const evs = await s.watcher.tick();
-  assert.deepEqual(evs.map((e) => e.type).sort(), ['bead', 'finished']);
+  assert.deepEqual(evs.map((e) => e.type).sort(), ['bead']);
   const bead = evs.find((e) => e.type === 'bead');
   assert.deepEqual(bead, {
     type: 'bead', key: 'bead:p1:b-5:r-b-5', projectId: 'p1', projectName: 'notes-site', beadId: 'b-5', runId: 'r-b-5',
-    title: 'Fix b-5', kind: 'handed-back', reason: 'gates red on main', capped: true, until: '2026-12-19T10:00:00.000Z',
+    title: 'Fix b-5', kind: 'handed-back', status: 'fail', reason: 'gates red on main', capped: true, until: '2026-12-19T10:00:00.000Z',
   });
   assert.deepEqual(await s.watcher.tick(), []);
+  s.setWaiting([waitRow('b-5')]);
+  assert.deepEqual((await s.watcher.tick()).map((e) => e.type).sort(), ['finished', 'gone'], 'a later run finished it');
 });
 
 test('a hand-back that moves into a waiting row keeps its key: no gone (w47 at a LaunchBox restart)', async (t) => {

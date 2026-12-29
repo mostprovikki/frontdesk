@@ -29,7 +29,7 @@ export async function liveBeadRuns(lb, jobs = null) {
     for (const r of (await lb.runs({ status, limit: 200 }))?.runs || []) {
       const job = byId.get(r.jobId), p = job?.params;
       if (r.status !== status || !p?._beadId || !p._projectId) continue;
-      out.push({ id: r.id, projectId: p._projectId, title: job.name || p._beadId, startedAt: r.startedAt ?? null, stopping: !!r.meta?.stopReason });
+      out.push({ id: r.id, projectId: p._projectId, title: p._beadTitle || p._beadId, startedAt: r.startedAt ?? null, stopping: !!r.meta?.stopReason });
     }
   }
   return out;

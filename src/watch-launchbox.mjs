@@ -51,7 +51,7 @@ export function createLaunchBoxWatcher({ lb, now = Date.now, known = null }) {
       if (rows.has(key) || (!baseline && (!known || known(key)))) continue;
       events.push({
         type: 'bead', key, projectId: r.projectId, projectName: r.projectName ?? null, beadId: r.beadId,
-        runId: r.runId ?? null, title: r.title ?? r.beadId, kind: r.kind ?? null, reason: r.reason ?? null,
+        runId: r.runId ?? null, title: r.title ?? r.beadId, kind: r.kind ?? null, status: r.status ?? null, reason: r.reason ?? null,
         // Whether LaunchBox stopped retrying it (3 hand-backs in a row) and until when; null from
         // a LaunchBox that does not say.
         capped: typeof r.capped === 'boolean' ? r.capped : null, until: r.until ?? null,
@@ -60,10 +60,11 @@ export function createLaunchBoxWatcher({ lb, now = Date.now, known = null }) {
     rows.clear();
     for (const [k, v] of current) rows.set(k, v);
 
-    // A finished bead: its branch waits to be merged at the Mac.
+    // A finished bead: its branch waits to be merged at the Mac. LaunchBox lists every branch with
+    // commits here, also that of a bead it handed back or that was stopped: that one is not finished.
     const currentW = new Map();
     for (const w of inbox?.waiting || []) {
-      if (w && w.projectId && w.branch) currentW.set(`merge:${w.projectId}:${w.branch}`, w);
+      if (w && w.projectId && w.branch && !w.handedBack) currentW.set(`merge:${w.projectId}:${w.branch}`, w);
     }
     for (const key of waitRows.keys()) if (!currentW.has(key)) events.push({ type: 'gone', key });
     for (const [key, w] of currentW) {

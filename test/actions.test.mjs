@@ -617,7 +617,7 @@ test('a project action writes the project id to the audit line', async (t) => {
 
 // ---- Stop, on a held project only. Runs and jobs have the fields of LaunchBox's /api/runs and /api/jobs.
 const STOP = 'POST /api/runs/run-1/stop';
-const beadJob = (id, projectId) => ({ id, name: 'Fix the login', cwd: '/x', params: { _projectId: projectId, _beadId: 'b-1' } });
+const beadJob = (id, projectId) => ({ id, name: 'p: Fix the login', cwd: '/x', params: { _projectId: projectId, _beadId: 'b-1', _beadTitle: 'Fix the login' } });
 function running(s, { heldAt = H, runs = [{ id: 'run-1', jobId: 'j1', status: 'running', meta: {} }], jobs = [beadJob('j1', 'p1')] } = {}) {
   s.lbFake.set('GET /api/projects', { body: projectsBody([projectRow({ id: 'p1', name: 'p', path: s.proj, heldAt }), projectRow({ id: 'p2', name: 'q', path: s.proj, heldAt }), projectRow({ id: 'far', name: 'r', path: '/elsewhere', heldAt })]) });
   s.lbFake.set('GET /api/runs', { body: { runs } });
@@ -634,7 +634,7 @@ test('project.stop asks LaunchBox to stop a run of the held project', async (t) 
     assert.deepEqual(await stop(s), { ok: true, status: 200, error: null, projectId: 'p1' });
     assert.deepEqual(writes(s), [STOP]);
   }
-  assert.equal(s.auditLines().at(-1).projectId, 'p1');
+  assert.deepEqual([s.auditLines().at(-1).projectId, s.auditLines().at(-1).runId], ['p1', 'run-1']);
 });
 
 test('project.stop is refused, and nothing is written, unless the project is held as the page showed and the run is its own', async (t) => {

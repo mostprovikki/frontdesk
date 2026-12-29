@@ -816,6 +816,15 @@ test('a hand-back that moves into a waiting row keeps its card (w47)', async (t)
   assert.equal(s.items.get(card.id).state, 'open', 'and after a broker restart');
 });
 
+test('a bead stopped from the phone comes back as stopped, and nothing says it finished', async (t) => {
+  const s = await setup(t);
+  await s.at(0, 'launchbox');
+  // LaunchBox commits what the bead had done, so its branch waits, with the hand-back inside.
+  s.setWaiting([{ projectId: 'p1', projectName: 'notes-site', branch: 'scheduler/p1-abc--b-4', beadId: 'b-4', title: 'Fix b-4', handedBack: { kind: 'handed-back', runId: 'r4', finishedAt: '2026-12-17T10:00:00Z', status: 'stopped', reason: null, capped: false, until: null } }]);
+  await s.at(30_000, 'launchbox');
+  assert.deepEqual(openItems(s).map((i) => [i.title, i.detail]), [['Stopped: Fix b-4', 'It was stopped before it finished.']]);
+});
+
 // ---- Hold and Lift hold from the phone (the project hold routes in LaunchBox's server.js).
 const HELD_AT = '2026-12-19T09:10:00.000Z';
 const HOLD_P1 = 'POST /api/v2/projects/p1/hold';
@@ -847,6 +856,21 @@ test('a Hold from the phone reaches LaunchBox, and the next snapshot shows the h
   assert.equal(s.broker.snapshot().answers.find((a) => a.n === n).status, 200);
   assert.equal(holds(s), 1);
   assert.equal(s.broker.snapshot().projects[0].heldAt, HELD_AT, 'no LaunchBox tick was needed');
+});
+
+test('a retry refused by a hold set at the Mac shows that hold at once, so the card offers no Hold', async (t) => {
+  const s = await setup(t);
+  holdable(s);
+  await s.at(0, 'launchbox');
+  s.setRows([{ kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId: 'b-4', title: 'Fix b-4', runId: 'r4', finishedAt: '2026-12-17T10:00:00Z', status: 'fail', reason: 'x', capped: false, until: null }]);
+  await s.at(30_000, 'launchbox');
+  const card = openItems(s).find((i) => i.kind === 'bead');
+  s.lbFake.set('GET /api/projects', { body: projectsBody([projectRow({ id: 'p1', name: 'notes-site', path: s.proj, heldAt: HELD_AT, held: 0 })]) });
+  s.lbFake.set('POST /api/v2/projects/p1/beads/b-4/retry', { status: 409, body: { error: 'project is on hold', code: 'project-held', reason: 'project is on hold' } });
+  const { n } = await s.answer({ action: 'bead.retry', id: card.id, code: card.code });
+  await s.broker.tick('relay');
+  assert.equal(s.broker.snapshot().answers.find((a) => a.n === n).status, 409);
+  assert.equal(s.broker.snapshot().projects[0].heldAt, HELD_AT);
 });
 
 test('two Holds in one poll: the first holds, the second is already on hold', async (t) => {
@@ -1212,7 +1236,7 @@ test('a held project lists the beads that still run; no other project does, and 
   const s = await setup(t);
   const HELD = '2026-12-18T09:00:00.000Z';
   const row = (id, over) => ({ id, name: id, path: s.proj, state: 'active', readyCount: 0, leases: { held: 1 }, heldAt: HELD, phoneMayUnhold: true, ...over });
-  const job = (id, projectId, name) => ({ id, name, cwd: s.proj, params: { _projectId: projectId, _beadId: `b-${id}`, prompt: 'the whole prompt' } });
+  const job = (id, projectId, name) => ({ id, name: `${projectId}: ${name}`, cwd: s.proj, params: { _projectId: projectId, _beadId: `b-${id}`, _beadTitle: name, prompt: 'the whole prompt' } });
   s.lbFake.set('GET /api/projects', { body: { projects: [row('p1'), row('p2', { heldAt: null }), row('p3', { path: s.secret }), row('p4', { leases: { held: 0 } })] } });
   s.lbFake.set('GET /api/jobs', { body: { jobs: [job('j1', 'p1', 'Fix the login ghp_' + 'a'.repeat(36)), job('j2', 'p2', 'Second'), job('j3', 'p3', 'client secret roadmap'), { id: 'j4', name: 'Nightly', cwd: s.proj, params: {} }] } });
   s.setRuns([

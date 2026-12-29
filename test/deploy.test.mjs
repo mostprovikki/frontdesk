@@ -530,6 +530,7 @@ test('check.sh passes only when every check could run and found nothing', () => 
   const good = checkFixture();
   assert.equal(good.status, 0, good.stdout + good.stderr);
   assert.equal(good.stdout.split('\n').filter((l) => l.startsWith('ok ')).length, 5, good.stdout);
+  assert.match(good.stdout, /searched 1 lines of edge-caddy-1/);
   const cases = [
     ['the search could not run', { search: 125 }, /could not run/],
     ['the volume holds no sealed snapshot to search', { control: 1 }, /no sealed snapshot/],

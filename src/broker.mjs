@@ -140,7 +140,8 @@ export function createBroker({
       openItem({
         key: ev.key, kind: 'bead',
         source: { type: 'launchbox', projectId: ev.projectId, beadId: ev.beadId, runId: ev.runId, handBack: ev.kind ?? null, capped: ev.capped ?? null },
-        title: text(`Handed back: ${ev.title}`), detail: text(ev.reason || ''),
+        title: text(`${ev.status === 'stopped' ? 'Stopped' : 'Handed back'}: ${ev.title}`),
+        detail: text(ev.reason || (ev.status === 'stopped' ? 'It was stopped before it finished.' : '')),
         // Retry now needs the run the owner saw; LaunchBox refuses a stranded bead, which stays a job for the Mac.
         actions: ev.kind === 'handed-back' && ev.runId ? ['bead.retry', 'bead.skip'] : ['bead.skip'], cls: classify({ kind: 'bead', source: {} }, policy),
       });
@@ -369,8 +370,8 @@ export function createBroker({
       else if (sentAt - now() > CLOCK_AHEAD_MS) r = { ok: false, status: 400, error: 'the answer is dated ahead of this Mac: check the phone\'s clock' };
       else if (now() - (Number(ev.at) || 0) > ANSWER_MAX_AGE_MS || now() - sentAt > ANSWER_MAX_AGE_MS) r = { ok: false, status: 410, error: 'the answer is older than 10 minutes; answer again if it still applies' };
       else r = await actions.perform({ id: str(a.id) ?? undefined, action, code: str(a.code), text: str(a.text), agentId: str(a.agentId) ?? undefined, agentSeq: num(a.agentSeq), minutes: num(a.minutes), projectId: str(a.projectId) ?? undefined, heldAt: str(a.heldAt), runId: str(a.runId) });
-      // A hold that was set or lifted shows in the very next snapshot, not a LaunchBox tick later.
-      if (r.ok && ['project.hold', 'project.unhold', 'project.stop'].includes(action)) await refreshLaunchBox();
+      // A hold that was set or lifted, here or at the Mac, shows in the very next snapshot, not a LaunchBox tick later.
+      if (['project.hold', 'project.unhold', 'project.stop'].includes(action) || r.lbCode === 'project-held') await refreshLaunchBox();
       log(`answer ${String(action).slice(0, 40)}: ${r.status}${r.error ? ` ${r.error}` : ''}`);
       // How each answer ended goes into the snapshot, named by the answer's own counter, so the page can say so.
       answers.push({ n: o.n, ok: r.ok, status: r.status, error: r.error ?? null, at: now() });
