@@ -77,6 +77,8 @@ export default {
       id: 'use-daily', role: 'use', title: 'Every day', table: {
         head: ['You want to', 'Do this'], rows: [
           ['Answer a question', 'Open Frontdesk from the bell on the Home Screen. The push only tells you that something waits: a tap on it opens your browser, and that page cannot show your sessions.'],
+          ['Put a note away', 'Tap Clear on it. That only removes the note: nothing happens on the Mac.'],
+          ['Stop a LaunchBox task', 'On the phone page, under Projects: tap Hold, then Stop beside the task, twice. LaunchBox hands the task back, and nothing starts in that project until the hold is lifted.'],
           ['Have some quiet', 'Settings on the phone page, Mute 1 hour or Mute until 07:00.'],
           ['Get the newest version', '`cd ~/frontdesk && node bin/frontdesk.mjs update`. The phone page updates by itself when your host puts up a new one.'],
           ['See if it runs', '`node bin/frontdesk.mjs service status`, then `node bin/frontdesk.mjs status`.'],
