@@ -49,13 +49,13 @@ deploy/page.sh https://<relay name> <out folder>                      # the page
 
 ```bash
 node bin/frontdesk.mjs run        # the broker, in a terminal for now
-node bin/frontdesk.mjs pair       # in a second terminal: prints "Code" and six digits, then waits
+node bin/frontdesk.mjs pair       # in a second terminal: prints "Code" and eight digits, then waits
 ```
 
 1. **Add first, then pair.** On the phone, with Wi-Fi off: open the page origin in Safari. It
    says "Open Frontdesk from the Home Screen" and offers no pairing: that is right. Tap Share,
    then Add to Home Screen. Close Safari. Open Frontdesk from the Home Screen.
-2. The Home Screen page shows a field for the code. Type the six digits and tap Pair.
+2. The Home Screen page shows a field for the code. Type the eight digits and tap Pair.
    - If it shows the "Open Frontdesk from the Home Screen" sentence there too, the phone did not
      open it as a Home Screen page. Write that down, and open the link that `pair` printed on
      its third line instead.

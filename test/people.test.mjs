@@ -233,3 +233,44 @@ test('each box has a limit of its own, whatever the address; a guest has one for
   assert.deepEqual((await polls(jane, 5)).at(-1), 429);
   assert.deepEqual(await polls(BROKER, 8), Array(8).fill(200), 'the host is never limited');
 });
+
+test('a disk that refuses the write leaves nobody half in or half out, and the same command works later', async (t) => {
+  const dir = folder(t);
+  const r = await start(t, { dataFile: path.join(dir, 'relay.json') });
+  const jane = await r.invite('jane');
+  const phone = (await r.pair(jane)).token;
+  await r.call('PUT', '/b/snapshot', jane, await env(1));
+  const names = async () => (await json(await r.call('GET', '/b/people', BROKER))).people.map((p) => p.name);
+  const real = fs.renameSync;
+  const broken = t.mock.method(fs, 'renameSync', (from, to) => { if (to.endsWith('people.json')) throw new Error('disk full'); return real(from, to); });
+
+  assert.equal((await r.call('POST', '/b/people', BROKER, { name: 'omar' })).status, 500);
+  assert.deepEqual(await names(), ['jane'], 'no name without a box');
+  assert.equal((await r.call('POST', '/b/people', BROKER, { name: 'jane', again: true })).status, 500);
+  assert.equal((await r.call('GET', '/b/poll?since=0', jane)).status, 200, 'the invite that is out there still works');
+  // A removal cuts the person off first, whatever the disk does, and can be asked again.
+  assert.equal((await r.call('POST', '/b/people/remove', BROKER, { name: 'jane' })).status, 500);
+  assert.equal((await r.call('GET', '/b/poll?since=0', jane)).status, 401);
+  assert.equal((await r.call('GET', '/api/state', phone)).status, 401);
+  assert.deepEqual(await names(), ['jane'], 'still on the list, so the host can see it is not done');
+
+  broken.mock.restore();
+  assert.equal((await r.call('POST', '/b/people/remove', BROKER, { name: 'jane' })).status, 200);
+  assert.deepEqual(await names(), []);
+  assert.equal((await r.call('POST', '/b/people', BROKER, { name: 'omar' })).status, 200);
+});
+
+test('a removal takes the copies of a file that could not be read, too', async (t) => {
+  const dir = folder(t), dataFile = path.join(dir, 'relay.json');
+  const one = await start(t, { dataFile });
+  const jane = await one.invite('jane'); await one.invite('janet');
+  await one.call('PUT', '/b/snapshot', jane, await env(1));
+  await one.stop();
+  fs.writeFileSync(path.join(dir, 'people', 'jane.json'), '{ half');
+  fs.writeFileSync(path.join(dir, 'people', 'janet.json.bad-1'), 'x');
+  const two = await start(t, { dataFile });
+  await two.call('PUT', '/b/snapshot', jane, await env(2));
+  assert.equal(fs.readdirSync(path.join(dir, 'people')).length, 3);
+  assert.equal((await two.call('POST', '/b/people/remove', BROKER, { name: 'jane' })).status, 200);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'people')), ['janet.json.bad-1']);
+});

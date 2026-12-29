@@ -106,7 +106,7 @@ const MUTANTS = [
   { name: 'relay: a guest can add and remove people', file: 'relay/relay.mjs',
     find: "if (who !== HOST) return send(res, 403,", to: "if (false) return send(res, 403," },
   { name: 'relay: a new guest gets the file of an earlier one', file: 'relay/relay.mjs',
-    find: 'if (hostFile) fs.rmSync(guestFile(name), { force: true });', to: '' },
+    find: 'if (!boxes.has(name)) removeFiles(name);', to: '' },
   { name: 'relay: a removed box still writes its file', file: 'relay/relay.mjs',
     find: 'if (!dataFile || gone) return;', to: 'if (!dataFile) return;' },
   { name: 'relay: the old invite still works after a new one', file: 'relay/relay.mjs',
@@ -116,7 +116,12 @@ const MUTANTS = [
   { name: 'relay: a good token counts for its address', file: 'relay/relay.mjs',
     find: "who === null ? `address ${addressOf(req)}` :", to: 'true ? `address ${addressOf(req)}` :' },
   { name: "relay: a guest's token is kept as it is", file: 'relay/relay.mjs',
-    find: "people[name] = { brokerHash: hash.toString('hex'),", to: "people[name] = { token, brokerHash: hash.toString('hex')," },
+    find: "[name]: { brokerHash: hash.toString('hex'),", to: "[name]: { token, brokerHash: hash.toString('hex')," },
+  { name: 'relay: a person is out only once the disk agrees', file: 'relay/relay.mjs',
+    find: 'boxes.delete(name); box?.end();\n      removeFiles(name);\n      const { [name]: _gone, ...rest } = people;\n      savePeople(rest);',
+    to: 'removeFiles(name);\n      const { [name]: _gone, ...rest } = people;\n      savePeople(rest);\n      boxes.delete(name); box?.end();' },
+  { name: 'setup: an invite for another relay keeps the old pairing', file: 'src/setup.mjs',
+    find: '  if (moved) await cutOff();', to: '' },
 ];
 
 // The page's guards. Their gate is the page checks, and "check" names the one that must fail.

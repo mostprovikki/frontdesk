@@ -61,6 +61,7 @@ function scene(t, { typed, launchbox = false, pushOk = true, pairOk = true, conf
   const deps = {
     home, file, say: (l) => said.push(l), missing: async () => missing, launchboxThere: () => launchbox, isPaired: async () => paired,
     ask: async (q, { hidden = false } = {}) => { asked.push({ q, hidden }); if (!left.length) throw new Error(`no answer left for: ${q}`); return left.shift(); },
+    cutOff: async () => { did.push(['cutOff']); paired = false; },
     push: async (bark) => { did.push(['push', bark.server, bark.deviceKey]); return pushOk ? { ok: true, status: 200 } : { ok: false, status: 400 }; },
     pair: async () => { did.push(['pair']); return { ok: pairOk }; },
     service: async () => { did.push(['service']); },
@@ -100,6 +101,31 @@ test('a wrong answer is asked again, and a push that did not arrive stops before
   const refused = scene(t, { typed: GOOD(), pushOk: false });
   assert.equal((await runSetup(refused.deps)).ok, false);
   assert.deepEqual(refused.did.map((d) => d[0]), ['push']);
+});
+
+test('an invite for another relay or page ends the old pairing and pairs again, also after a stop halfway', async (t) => {
+  const was = (over) => ({ folders: ['~/code'], relay: { url: 'https://old.example.org', brokerToken: 'o'.repeat(32) }, publicUrl: INVITE.page, bark: { server: 'https://api.day.app', deviceKey: KEY }, ...over });
+  for (const config of [was(), was({ relay: { url: INVITE.relay, brokerToken: 'o'.repeat(32) }, publicUrl: 'https://old-page.example.org' })]) {
+    const s = scene(t, { typed: ['yes', makeInvite(INVITE), '', '', 'y', ''], config, paired: true });
+    assert.equal((await runSetup(s.deps)).ok, true);
+    assert.deepEqual(s.did.map((d) => d[0]), ['cutOff', 'push', 'pair', 'service']);
+  }
+  // The push did not arrive, and setup is run again with Enter for the invite: it still pairs.
+  const s = scene(t, { typed: ['yes', makeInvite(INVITE), '', '', 'n', 'yes', '', '', '', 'y', ''], config: was(), paired: true });
+  assert.equal((await runSetup(s.deps)).ok, false);
+  assert.equal((await runSetup(s.deps)).ok, true);
+  assert.deepEqual(s.did.map((d) => d[0]), ['cutOff', 'push', 'push', 'pair', 'service']);
+  // A new invite for the same relay and page keeps the pairing, and says what to do if the phone is out.
+  const same = scene(t, { typed: ['yes', makeInvite(INVITE), '', '', 'y'], config: was({ relay: { url: `${INVITE.relay}/`, brokerToken: 'o'.repeat(32) } }), paired: true });
+  assert.equal((await runSetup(same.deps)).ok, true);
+  assert.deepEqual(same.did.map((d) => d[0]), ['push', 'service']);
+  assert.match(same.said.join('\n'), /If it says that it is not.*pair --reset/);
+});
+
+test('the warning names what the host can do through the page and through updates', async (t) => {
+  const s = scene(t, { typed: ['no'] });
+  await runSetup(s.deps);
+  assert.match(s.said.join(' ').replace(/\s+/g, ' '), /phone page and the code of Frontdesk.*each update runs that code on this Mac/);
 });
 
 test('without a pairing the service is not started', async (t) => {

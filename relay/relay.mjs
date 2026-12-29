@@ -303,7 +303,7 @@ export function createRelay({
       lastReport: () => snapshotAt,
       wake: () => { for (const wake of [...waiters, ...pairWaiters]) wake(); },
       setBroker(hash) { brokerHash = hash; this.wake(); },
-      end() { gone = true; snapshot = null; events = []; pairing = null; this.wake(); if (dataFile) fs.rmSync(dataFile, { force: true }); },
+      end() { gone = true; snapshot = null; events = []; pairing = null; this.wake(); },
     };
   }
 
@@ -329,12 +329,20 @@ export function createRelay({
     }
     for (const name of Object.keys(people)) openBox(name);
   }
-  function savePeople() {
-    if (!peopleFile) return;
+  // The file first, then the memory: a disk that refuses leaves the list as it was.
+  function savePeople(next) {
+    if (!peopleFile) { people = next; return; }
     fs.mkdirSync(path.dirname(peopleFile), { recursive: true, mode: 0o700 });
     const tmp = `${peopleFile}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify(people), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 });
     fs.renameSync(tmp, peopleFile);
+    people = next;
+  }
+  // A guest's file, and the copies of one that could not be read.
+  function removeFiles(name) {
+    if (!hostFile) return;
+    const at = path.dirname(guestFile(name));
+    for (const f of fs.existsSync(at) ? fs.readdirSync(at) : []) if (f.startsWith(`${name}.json`)) fs.rmSync(path.join(at, f), { force: true });
   }
   const boxOf = (test) => { for (const [name, box] of boxes) if (test(box)) return name; return null; };
   // Two digits that no pairing under way has. They tell the relay which pairing a code is for.
@@ -347,7 +355,7 @@ export function createRelay({
   // The host's three routes. The token of a new guest is in this one answer and nowhere else.
   async function peopleApi(req, res, p) {
     if (req.method === 'GET' && p === '/b/people') {
-      return send(res, 200, { people: Object.keys(people).sort().map((name) => ({ name, addedAt: people[name].addedAt, lastReport: boxes.get(name).lastReport() })) });
+      return send(res, 200, { people: Object.keys(people).sort().map((name) => ({ name, addedAt: people[name].addedAt, lastReport: boxes.get(name)?.lastReport() ?? null })) });
     }
     if (req.method !== 'POST' || !['/b/people', '/b/people/remove'].includes(p)) return send(res, 404, { error: 'not found' });
     const { name, again } = await readObject(req, ANSWER_MAX);
@@ -355,21 +363,22 @@ export function createRelay({
     const there = Object.hasOwn(people, name);
     if (p === '/b/people/remove') {
       if (!there) return send(res, 404, { error: `there is no ${name}` });
-      delete people[name]; savePeople();
-      boxes.get(name).end(); boxes.delete(name);
+      // Out first, whatever the disk does. The name stays on the list until the rest is done, so
+      // the host sees an unfinished removal and can ask again.
+      const box = boxes.get(name);
+      boxes.delete(name); box?.end();
+      removeFiles(name);
+      const { [name]: _gone, ...rest } = people;
+      savePeople(rest);
       return send(res, 200, { ok: true });
     }
     if (there && again !== true) return send(res, 409, { error: `${name} is there already` });
     if (!there && again === true) return send(res, 404, { error: `there is no ${name}` });
     if (!there && Object.keys(people).length >= peopleMax) return send(res, 409, { error: `this relay takes ${peopleMax} guests at most` });
     const token = fresh(), hash = digest(token);
-    people[name] = { brokerHash: hash.toString('hex'), addedAt: there ? people[name].addedAt : now() };
-    savePeople();
-    if (there) boxes.get(name).setBroker(hash);
-    else {
-      if (hostFile) fs.rmSync(guestFile(name), { force: true }); // nothing of an earlier person of that name
-      openBox(name);
-    }
+    if (!boxes.has(name)) removeFiles(name); // nothing of an earlier person of that name
+    savePeople({ ...people, [name]: { brokerHash: hash.toString('hex'), addedAt: there ? people[name].addedAt : now() } });
+    if (boxes.has(name)) boxes.get(name).setBroker(hash); else openBox(name);
     send(res, 200, { token });
   }
 

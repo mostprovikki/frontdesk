@@ -68,6 +68,9 @@ const WARNING = [
   '    typed into the session. Whoever holds your unlocked phone can do the same.',
   '  - Everything between the Mac and the phone is sealed: the relay in between cannot read it, but',
   '    whoever runs it can see when you are active, and can switch it off.',
+  '  - Your host, who gave you the invite, also puts up the phone page and the code of Frontdesk. The page',
+  '    opens your messages and sends your answers, and each update runs that code on this Mac. So use the',
+  '    invite only of someone you would let work on this Mac.',
   '  - It runs in the background from every login, until you take it off: frontdesk service uninstall',
   '',
 ];
@@ -79,7 +82,7 @@ const save = (file, config) => {
 };
 
 // ask(question, { hidden }) gives the typed line. push(bark) sends one. pair() gives { ok }.
-export async function runSetup({ home, file, say, ask, missing, launchboxThere, isPaired, push, pair, service }) {
+export async function runSetup({ home, file, say, ask, missing, launchboxThere, isPaired, cutOff = async () => {}, push, pair, service }) {
   const stop = (...lines) => { for (const l of lines) say(l); return { ok: false }; };
   for (const l of WARNING) say(l);
 
@@ -102,6 +105,10 @@ export async function runSetup({ home, file, say, ask, missing, launchboxThere, 
   const folders = await until(`2/4  Which folders hold your projects? Commas between them${old.folders?.length ? ` [${old.folders.join(', ')}]` : ', for example ~/code'}:`, !!old.folders?.length, (l) => readFolders(l, home));
   const key = await until('3/4  Paste the address from the Bark app (hidden):', !!old.bark?.deviceKey, readBarkKey, { hidden: true });
 
+  // The phone's pairing is with a box of one relay, and its keys are in the page of one address. An
+  // invite for another one needs a new pairing, so the old one ends here, before anything can stop.
+  const moved = !!(invite && old.relay?.url && (old.relay.url.replace(/\/+$/, '') !== invite.relay || String(old.publicUrl || '').replace(/\/+$/, '') !== invite.page));
+  if (moved) await cutOff();
   const config = { ...old };
   if (invite) { config.relay = { ...old.relay, url: invite.relay, brokerToken: invite.token }; config.publicUrl = invite.page; }
   if (folders) config.folders = folders;
@@ -119,7 +126,7 @@ export async function runSetup({ home, file, say, ask, missing, launchboxThere, 
     return stop('Then on the phone: Settings, Notifications, Bark, Allow Notifications. Open Bark once, then run setup again. Your answers are kept.');
   }
 
-  if (await isPaired()) say('The phone is paired already. For another phone: frontdesk pair --reset');
+  if (await isPaired()) say('The phone is paired already. If it says that it is not, or for another phone: node bin/frontdesk.mjs pair --reset');
   else {
     say('');
     say('Now the phone page:');

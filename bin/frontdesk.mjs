@@ -134,7 +134,7 @@ const serviceInstall = async (exec) => {
 async function setup(args) {
   if (args.length) fail('setup takes no arguments');
   if (!process.stdin.isTTY || !process.stdout.isTTY) fail('setup asks questions and takes secrets: run it yourself, in a terminal', 1);
-  const [s, { run }, { sendBark, pushText }, { pairCommand }, { createRelayClient }] = await Promise.all([
+  const [s, { run }, { sendBark, pushText }, { pairCommand, cutOff }, { createRelayClient }] = await Promise.all([
     import('../src/setup.mjs'), import('../src/exec.mjs'), import('../src/bark.mjs'), import('../src/pair.mjs'), import('../src/relay-client.mjs')]);
   const exec = (file, argv) => run(file, argv, { timeoutMs: 60_000 });
   const dir = profileDir(), p = prompter();
@@ -144,6 +144,7 @@ async function setup(args) {
       missing: () => s.missingTools({ find: async (name) => (await exec('/usr/bin/which', [name])).code === 0 }),
       launchboxThere: () => fs.existsSync(path.join(os.homedir(), '.launchbox', 'token')),
       isPaired: async () => (await loadPairing(dir)) !== null,
+      cutOff: async () => cutOff(dir),
       push: (bark) => sendBark(bark, pushText()),
       pair: () => {
         const cfg = loadConfig();

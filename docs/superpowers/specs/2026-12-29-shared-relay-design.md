@@ -21,7 +21,8 @@ and the first colleague joins by invite. It replaces `deploy/guest.sh` (a relay 
    `POST /b/people { name, again }` (gives the token once) and `POST /b/people/remove { name }`. A guest gets 403.
    A name is `[a-z][a-z0-9]{0,19}`. At most `peopleMax` guests, 50 unless the config says otherwise.
 5. `again` gives a guest a new broker token; the old one stops at once and their pairing stays.
-6. Removing a guest ends their tokens, their data file and any request of theirs that waits.
+6. Removing a guest ends their tokens and any request of theirs that waits, then their files, then the name on the
+   list. If the disk refuses, they are out all the same, and the name stays until the removal is done.
 
 ## Pairing
 
@@ -52,6 +53,13 @@ prints the path, never the invite. `--again` makes a new one, `--remove` ends it
 - The relay cannot read anything. The host can see when a person is connected and how large messages are.
 - **The page can.** Whoever controls the page's host could change its code to read messages or to answer for a
   person. Use a page only from someone you would let type into your sessions. Otherwise host both yourself.
+
+- Each update runs code from the host's repo on the guest's Mac, so guests get read access to it and nothing more.
+
+## Release order
+
+1. The page: it takes 6 and 8 digits, so it works with both relays.
+2. The relay. With the old page and the new relay nobody could pair; a pairing that exists goes on.
 
 ## Not here
 

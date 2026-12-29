@@ -12,8 +12,8 @@ Frontdesk connects your phone to a program that runs commands on your Mac. Know 
 
 - **A tap runs commands on your Mac.** Allow on the phone runs that command, as you. A reply you type is typed into the session, and a session that does not ask first can act on it at once.
 - **Your unlocked phone is a key.** Whoever holds it can answer for you. Use a passcode and Face ID. If the phone is lost, run `node bin/frontdesk.mjs pair --reset` on the Mac at once.
-- **Your session text leaves the Mac.** Questions, commands and the last message of a session go to your phone through a small server, called the relay. They are sealed: the relay cannot read them. Whoever runs it can still see when you are active, and can switch it off.
-- **Whoever hosts your phone page could act as you.** The page opens your messages on the phone and sends your answers. The person who puts it up could change it to read them, or to answer for you. Use the page only of someone you would let type into your sessions. If there is no such person, host the relay and the page yourself.
+- **Your session text leaves the Mac.** Questions, commands and the last message of a session go to your phone through a small server, called the relay. They are sealed: the relay cannot read them. Whoever runs it can still see when you are active and your internet address, and can switch it off.
+- **Your host could act as you.** The phone page opens your messages and sends your answers, and your host puts it up. Each update also runs code from your host's repo on your Mac. A bad host, or someone in their account, could read your sessions or run commands. Use the invite only of someone you would let work on your Mac. Otherwise host the relay and the page yourself, from your own copy of the code.
 - **It keeps running.** Frontdesk starts by itself at every login, until you take it off.
 - **It is a personal project.** There is no warranty and no support desk. On a work Mac, or with work code, ask first whether you are allowed to use it.
 
@@ -329,7 +329,7 @@ You are their host then. They use your relay and your phone page, with a mailbox
 
    You should see: The place of their invite: `~/.frontdesk/invites/jane.txt`.
 
-19. **[You] Give them three things.** Access to the code on GitHub, their invite in a private message, and this guide.
+19. **[You] Give them three things.** Access to the code on GitHub, their invite in a private message, and this guide. Then delete the file of the invite. Give read access only: whoever can push to the repo can run code on every Mac that updates from it.
 
 20. **[You] Put up the demo, if they want a look first.** It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to an address of its own, never the address of the real page. Make it again whenever you change the phone page.
 
@@ -337,13 +337,13 @@ You are their host then. They use your relay and your phone page, with a mailbox
    deploy/demo.sh ~/Desktop/frontdesk-demo
    ```
 
-21. **[You] See who uses your relay.** It lists each person and the last report from their Mac, never what is in it. For a lost invite, add `--again` to the name: they get a new one and the old one stops.
+21. **[You] See who uses your relay.** It lists each person and the last report from their Mac, never what is in it. For a lost invite, add `--again` to the name: they get a new one and the old one stops. They run the setup again and paste it. If someone else may have the old one, remove the person and invite them anew: only that cuts off a phone that was paired with it.
 
    ```bash
    node bin/frontdesk.mjs invite
    ```
 
-22. **[You] When you change the page.** You upload it once and everybody has it. Someone whose Mac runs a version that is too old for it sees on the phone how to update.
+22. **[You] When you change the page.** Upload it before you push the code, because a page can show the reports of older versions, not of newer ones. You upload it once and everybody has it. Someone whose Mac runs a version that is too old for it sees on the phone how to update.
 
 23. **[You] To end it.** Their Mac and phone are cut off at once, and their mailbox and invite are deleted. Yours stays as it is.
 

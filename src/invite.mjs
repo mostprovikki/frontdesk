@@ -48,6 +48,7 @@ export async function inviteCommand({ args, relay, relayUrl, page, dir, say }) {
     fs.renameSync(`${file}.tmp`, file);
     say(`The invite for ${what.name} is in ${file}`);
     say('It is a secret: send it to them alone, in a private message. They also need access to the code, and the setup guide.');
+    say('Delete the file once they have it.');
     return { ok: true };
   } catch (e) {
     if (e.status === 409 && !what.again && /there already/.test(e.message)) say(`${what.name} is there already. For a new invite: frontdesk invite ${what.name} --again`);

@@ -672,7 +672,7 @@ try {
   await page.waitForFunction(() => /Not done/.test(document.querySelector('#item-b1')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   const localH1 = await page.evaluate((iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), H1);
   const refusedText = (await page.textContent('#item-b1').catch(() => '')) || '';
-  check('a refusal shows a time in the phone\'s own time, not in UTC', refusedText.includes(`not now: project is on hold since ${localH1}`) && !/\d{4}-\d\d-\d\dT/.test(refusedText), refusedText.slice(-140));
+  check('a refusal shows a time in the phone\'s own time, not in UTC', new RegExp(`not now: project is on hold since (\\d{1,2} \\w{3} )?${localH1}`).test(refusedText) && !/\d{4}-\d\d-\d\dT/.test(refusedText), refusedText.slice(-140));
   await put(SNAP);
 
   // A sent answer whose result never comes (the snapshot keeps the last 20 results) works again after 10 minutes.
