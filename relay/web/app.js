@@ -1,18 +1,28 @@
 // The phone page. It pairs with the laptop, keeps its keys in IndexedDB, opens the laptop's sealed
 // snapshots and seals its answers. The relay between them can open neither.
 import { makeKeyPair, exportPublic, commitment, checkCode, deriveKeys, seal, open, nextCounter } from './seal.js';
-import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageMarks } from './look.js';
+import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageMarks, appearanceOf, themeFor } from './look.js';
 
 (() => {
   const $ = (id) => document.getElementById(id);
-  // The page is as light or as dark as the phone, also when that changes while it is open.
+  // The page is as light or as dark as the phone, also when that changes while it is open, unless the
+  // owner chose one in Settings. The choice stays on this phone, and unpairing keeps it.
+  const LOOK = 'frontdeskAppearance', LOOKS = { phone: 'lookPhone', light: 'lookLight', dark: 'lookDark' };
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const theme = () => {
-    document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light';
+    const choice = appearanceOf(localStorage.getItem(LOOK));
+    document.documentElement.dataset.theme = themeFor(choice, dark.matches);
+    for (const [name, id] of Object.entries(LOOKS)) $(id).setAttribute('aria-pressed', String(name === choice));
     document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--page').trim();
     paintCards();
   };
   theme(); dark.addEventListener('change', theme);
+  for (const [name, id] of Object.entries(LOOKS)) {
+    $(id).addEventListener('click', () => {
+      if (name === 'phone') localStorage.removeItem(LOOK); else localStorage.setItem(LOOK, name);
+      theme();
+    });
+  }
   // From this width the open item stands beside the list (the same number is in index.html).
   const wide = matchMedia('(min-width: 640px)');
   $('greeting').textContent = greeting(new Date().getHours());

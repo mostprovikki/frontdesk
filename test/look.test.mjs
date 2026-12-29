@@ -1,7 +1,7 @@
 // The pure parts of the phone page's look. Run: node --test --test-reporter=spec test/look.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { headline, greeting, dialogLines, openItem, hourColours, isNotice, pageMarks } from '../relay/web/look.js';
+import { headline, greeting, dialogLines, openItem, hourColours, isNotice, pageMarks, appearanceOf, themeFor } from '../relay/web/look.js';
 
 test('dialogLines never drops a line that has a word in it', () => {
   const text = [
@@ -122,4 +122,19 @@ test('hourColours follows the day: the night token at midnight, the day token at
   assert.notDeepEqual(hourColours(t, 9), hourColours(t, 10), 'the hours between two tokens are mixed');
   // getPropertyValue can give a token with a space in front.
   assert.deepEqual(hourColours(tokens(SKY.light.map((c) => ' ' + c)), 12), hourColours(t, 12));
+});
+
+test('the page follows the phone unless the owner chose light or dark', () => {
+  assert.equal(themeFor('phone', false), 'light');
+  assert.equal(themeFor('phone', true), 'dark');
+  for (const phoneDark of [true, false]) {
+    assert.equal(themeFor('light', phoneDark), 'light');
+    assert.equal(themeFor('dark', phoneDark), 'dark');
+  }
+});
+
+test('a stored appearance that is missing or unknown reads as the phone', () => {
+  for (const kept of [null, '', 'phone', 'Dark', 'constructor']) assert.equal(appearanceOf(kept), 'phone', String(kept));
+  assert.equal(appearanceOf('light'), 'light');
+  assert.equal(appearanceOf('dark'), 'dark');
 });

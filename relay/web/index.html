@@ -14,7 +14,8 @@
 <link rel="stylesheet" href="system.css">
 <style>
   /* Page-only layout. Every colour comes from a system.css token, one meaning for each hue. */
-  /* The page follows the phone: app.js sets the theme. Until then nothing flashes in the wrong one. */
+  /* app.js sets the theme: the phone's, or the one chosen in Settings. Until then nothing flashes in the wrong one. */
+  html[data-theme="light"] { color-scheme: light; }
   html:not([data-theme]) body { animation: late 0s 2s both; }
   @keyframes late { from { visibility: hidden; } to { visibility: visible; } }
   /* --top: the height of the top bar. --bar: the height of the bar at the bottom, with the safe
@@ -60,6 +61,10 @@
   .phone .btn--primary { border-color: transparent; }
   .phone .btn:disabled, .phone .btn:disabled:hover { opacity: 1; background: var(--surface-3); border-color: transparent; color: var(--ink-2); }
   .choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+  /* One of three: a track with the chosen one raised. A label takes the width it needs. */
+  .looks { border-radius: 12px; }
+  .looks .seg { flex: 1 1 auto; justify-content: center; height: 44px; padding: 0 8px; border-radius: 10px; font-size: 14.5px; font-weight: 600; white-space: nowrap; }
+  .looks .seg[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
   .phone select, .phone textarea, .phone input[type="text"] {
     width: 100%; border: 1px solid var(--line-strong); border-radius: 12px; color: var(--ink); background: var(--surface-2);
   }
@@ -380,6 +385,17 @@
         </div>
         <button id="muteResume" class="btn btn--primary" hidden>Resume pushes</button>
         <span id="muteNote" class="t-meta note" role="status"></span>
+      </div></div>
+    </div>
+
+    <div class="sect">
+      <h2 class="sect__t" id="looksName">Appearance</h2>
+      <div class="card"><div class="card__body stack">
+        <div id="looks" class="segs looks" role="group" aria-labelledby="looksName">
+          <button id="lookPhone" class="seg" type="button" aria-pressed="true">Match iPhone</button>
+          <button id="lookLight" class="seg" type="button" aria-pressed="false">Light</button>
+          <button id="lookDark" class="seg" type="button" aria-pressed="false">Dark</button>
+        </div>
       </div></div>
     </div>
 

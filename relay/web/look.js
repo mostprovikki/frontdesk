@@ -1,6 +1,10 @@
 // The pure parts of the page's look: words and colours worked out from values, with no DOM, so
 // npm test can run them. app.js puts what they return on the page.
 
+// Light or dark. The choice the phone keeps is 'light' or 'dark'; anything else means as the phone is.
+export const appearanceOf = (kept) => (kept === 'light' || kept === 'dark' ? kept : 'phone');
+export const themeFor = (choice, phoneDark) => (choice === 'phone' ? (phoneDark ? 'dark' : 'light') : choice);
+
 // The headline: how many things need the owner, in words.
 export const headline = (n) => (n === 0 ? 'Nothing needs you' : n === 1 ? '1 thing needs you' : `${n} things need you`);
 

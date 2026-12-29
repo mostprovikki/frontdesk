@@ -271,6 +271,37 @@ async function allSizes() {
   await openCard('d1');
 }
 
+// Settings: the page is as light or as dark as the phone, or stays as the owner chose. The phone's own
+// mode is put back at the end.
+async function appearance() {
+  const phoneIs = (colorScheme) => page.emulateMedia({ colorScheme });
+  const now = () => page.evaluate(() => {
+    const root = document.documentElement;
+    return [root.dataset.theme, getComputedStyle(root).colorScheme, [...document.querySelectorAll('#looks button')].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.id).join('+'),
+      document.querySelector('meta[name="theme-color"]').content === getComputedStyle(root).getPropertyValue('--page').trim() ? 'bar' : 'other bar', localStorage.getItem('frontdeskAppearance')].join(' ');
+  });
+  const both = async () => { const out = []; for (const mode of ['light', 'dark']) { await phoneIs(mode); await page.waitForTimeout(100); out.push(await now()); } return out.join(' | '); };
+  await goTo('settings');
+  const first = await both(), asPhone = 'light light lookPhone bar  | dark dark lookPhone bar ';
+  check('with nothing chosen the page follows the phone, also while it is open', first === asPhone, first);
+  for (const [id, mode] of [['lookLight', 'light'], ['lookDark', 'dark']]) {
+    await page.click(`#${id}`, { timeout: 5000 }).catch(() => {});
+    const held = await both(), want = `${mode} ${mode} ${id} bar ${mode}`;
+    check(`${mode} stays ${mode} whatever the phone does`, held === `${want} | ${want}`, held);
+    await phoneIs(mode === 'light' ? 'dark' : 'light');
+    await page.reload();
+    await page.waitForSelector('#mainView:not([hidden])', { timeout: 8000 }).catch(() => {});
+    check(`${mode} is still chosen after the page is opened again`, (await now()) === want, await now());
+    await goTo('settings');
+    await page.screenshot({ path: path.join(OUT, `appearance-${mode}.png`) });
+  }
+  await page.click('#lookPhone', { timeout: 5000 }).catch(() => {});
+  const back = await both();
+  check('Match iPhone follows the phone again', back === asPhone, back);
+  await phoneIs(process.env.UI_THEME === 'dark' ? 'dark' : 'light');
+  await openCard('d1');
+}
+
 // The built page, as page.sh writes it, on a host that lets the phone keep every file for a year.
 async function builds() {
   const make = (name, change) => {
@@ -440,6 +471,7 @@ try {
   await page.screenshot({ path: path.join(OUT, '02-main.png'), fullPage: true });
   await page.screenshot({ path: path.join(OUT, '02-first.png') });
   await allSizes();
+  await appearance();
   if (process.env.UI_ONLY === 'shots') throw Object.assign(new Error('only the first pictures were asked for'), { only: true });
   check('a sealed snapshot opens, and every earlier check passes on it', !!(await page.$('#item-d1')) && !(await visible(page, '#alert')), await text(page, '#alertText'));
   const held0 = await kept(page);
