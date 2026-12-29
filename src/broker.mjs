@@ -28,6 +28,10 @@ const text = (s) => clip(maskSecrets(String(s ?? '')));
 const folderOf = (cwd) => path.basename(String(cwd || '')) || 'session';
 const tail = (paneText, n = 20) => stripAnsi(String(paneText || '')).split('\n').map((l) => l.trimEnd()).filter((l) => l.trim()).slice(-n).join('\n');
 
+// The shape of the report, for a page that is newer than this Mac: it goes up only when a report of
+// before can no longer be shown, together with OLDEST in relay/web/app.js.
+const SHAPE = 1;
+
 export function createBroker({
   cfg, herdrWatcher, lbWatcher, lb, items, actions, policy, mute, relay, push, idle, spool,
   now = Date.now, pollWaitMs = 25_000, log = () => {},
@@ -289,6 +293,7 @@ export function createBroker({
   // ---- the snapshot --------------------------------------------------------------------------
   function snapshot() {
     return {
+      shape: SHAPE,
       laptopAt: now(),
       herdr: herdrState,
       launchbox: lbState,

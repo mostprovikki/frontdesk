@@ -23,7 +23,7 @@ test('every command of this repo that the guide names exists', () => {
   assert.ok(named.length >= 8);
   for (const [, cmd, arg] of named) {
     assert.match(known, new RegExp(`\\b${cmd}\\b`), cmd);
-    if (arg) assert.ok(known.includes(arg), `${cmd} ${arg}`);
+    if (arg && !(cmd === 'invite' && arg === 'jane')) assert.ok(known.includes(arg), `${cmd} ${arg}`);
   }
   for (const [, file] of all.matchAll(/\b((?:deploy|scripts|docs|relay)\/[\w./-]+\.(?:sh|mjs|md|css))/g)) assert.ok(fs.existsSync(path.join(ROOT, file)), file);
 });

@@ -15,6 +15,7 @@ export default {
       ['A tap runs commands on your Mac', 'Allow on the phone runs that command, as you. A reply you type is typed into the session, and a session that does not ask first can act on it at once.'],
       ['Your unlocked phone is a key', 'Whoever holds it can answer for you. Use a passcode and Face ID. If the phone is lost, run `node bin/frontdesk.mjs pair --reset` on the Mac at once.'],
       ['Your session text leaves the Mac', 'Questions, commands and the last message of a session go to your phone through a small server, called the relay. They are sealed: the relay cannot read them. Whoever runs it can still see when you are active, and can switch it off.'],
+      ['Whoever hosts your phone page could act as you', 'The page opens your messages on the phone and sends your answers. The person who puts it up could change it to read them, or to answer for you. Use the page only of someone you would let type into your sessions. If there is no such person, host the relay and the page yourself.'],
       ['It keeps running', 'Frontdesk starts by itself at every login, until you take it off.'],
       ['It is a personal project', 'There is no warranty and no support desk. On a work Mac, or with work code, ask first whether you are allowed to use it.'],
     ],
@@ -59,7 +60,7 @@ export default {
     },
     {
       id: 'use-pair', role: 'use', title: 'Pair the phone', steps: [
-        { who: 'you', title: 'Put Frontdesk on the Home Screen', text: 'Open the address that the Mac shows in Safari on the iPhone. Tap Share, then Add to Home Screen, then Add. Close Safari and open Frontdesk from its new icon, the bell.', see: 'Frontdesk asks for a code of 6 digits.' },
+        { who: 'you', title: 'Put Frontdesk on the Home Screen', text: 'Open the address that the Mac shows in Safari on the iPhone. Tap Share, then Add to Home Screen, then Add. Close Safari and open Frontdesk from its new icon, the bell.', see: 'Frontdesk asks for a code of 8 digits.' },
         { who: 'you', title: 'Type the code', text: 'Press Enter on the Mac. It shows a code. Type it on the phone and tap Pair.', see: 'Six letters on the phone, and six on the Mac.' },
         { who: 'you', title: 'Compare the letters yourself', text: 'Only if all six are the same: tap They match on the phone, then type `y` on the Mac. If they differ, tap They differ and type `n`: someone may be in between. Never let an agent do this step.', see: 'The Mac says "Done", and the phone shows its first page.' },
       ],
@@ -141,12 +142,13 @@ export default {
       ],
     },
     {
-      id: 'change-host', role: 'change', title: 'Give Frontdesk to someone else', intro: 'You are their host then. They get a relay, a page and an invite of their own, never yours: one relay serves one Mac and one phone, and your page answers your sessions.', steps: [
-        { who: 'you', title: 'Make their relay and invite', text: 'They need a name that points at your server and an address for their page. `jane` is one short word for the person.', cmd: 'deploy/guest.sh my-server jane jane-relay.example.org https://jane-page.example.org', see: 'The place of their invite: `~/.frontdesk/invites/jane.txt`.' },
-        { who: 'you', title: 'Put up their page', cmd: 'deploy/page.sh https://jane-relay.example.org ~/Desktop/jane-page' },
-        { who: 'you', title: 'Put up the demo, if they want a look first', text: 'It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to one more address of its own, never the address of a real page. Make it again whenever you change the phone page.', cmd: 'deploy/demo.sh ~/Desktop/frontdesk-demo' },
+      id: 'change-host', role: 'change', title: 'Give Frontdesk to someone else', intro: 'You are their host then. They use your relay and your phone page, with a mailbox of their own that only their Mac and their phone can open. You need the server and the page of the part above. Before you begin, tell them the warning at the top about whoever hosts the page: that is you.', steps: [
+        { who: 'you', title: 'Make their invite', text: '`jane` is one short word for the person.', cmd: 'cd ~/mydevelopment/frontdesk\nnode bin/frontdesk.mjs invite jane', see: 'The place of their invite: `~/.frontdesk/invites/jane.txt`.' },
         { who: 'you', title: 'Give them three things', text: 'Access to the code on GitHub, their invite in a private message, and this guide.' },
-        { who: 'you', title: 'To end it', text: 'This removes their relay, its data and the invite. Yours stays as it is.', cmd: 'deploy/guest.sh --remove my-server jane' },
+        { who: 'you', title: 'Put up the demo, if they want a look first', text: 'It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to an address of its own, never the address of the real page. Make it again whenever you change the phone page.', cmd: 'deploy/demo.sh ~/Desktop/frontdesk-demo' },
+        { who: 'you', title: 'See who uses your relay', text: 'It lists each person and the last report from their Mac, never what is in it. For a lost invite, add `--again` to the name: they get a new one and the old one stops.', cmd: 'node bin/frontdesk.mjs invite' },
+        { who: 'you', title: 'When you change the page', text: 'You upload it once and everybody has it. Someone whose Mac runs a version that is too old for it sees on the phone how to update.' },
+        { who: 'you', title: 'To end it', text: 'Their Mac and phone are cut off at once, and their mailbox and invite are deleted. Yours stays as it is.', cmd: 'node bin/frontdesk.mjs invite --remove jane' },
       ],
     },
   ],

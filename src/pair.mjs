@@ -25,7 +25,7 @@ export async function runPairing({ relay, dir, ask, say, now = Date.now, waitMs 
   const base = String(pageUrl).replace(/\/+$/, '');
   // The owner pairs in the Home Screen page, and a link cannot open that page: so the code comes
   // first, to be typed there. The link is the second way, for a phone that shows no field.
-  say(`Code ${code}: type it in Frontdesk on the Home Screen of the phone.`);
+  say(`Code ${code.length === 8 ? `${code.slice(0, 4)} ${code.slice(4)}` : code}: type it in Frontdesk on the Home Screen of the phone.`);
   say('Pair only in Frontdesk on the Home Screen, never from a link in a push.');
   say(`If the Home Screen page shows no field for the code, open this on the phone instead: ${base}/#pair=${code}`);
 

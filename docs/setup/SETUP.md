@@ -13,6 +13,7 @@ Frontdesk connects your phone to a program that runs commands on your Mac. Know 
 - **A tap runs commands on your Mac.** Allow on the phone runs that command, as you. A reply you type is typed into the session, and a session that does not ask first can act on it at once.
 - **Your unlocked phone is a key.** Whoever holds it can answer for you. Use a passcode and Face ID. If the phone is lost, run `node bin/frontdesk.mjs pair --reset` on the Mac at once.
 - **Your session text leaves the Mac.** Questions, commands and the last message of a session go to your phone through a small server, called the relay. They are sealed: the relay cannot read them. Whoever runs it can still see when you are active, and can switch it off.
+- **Whoever hosts your phone page could act as you.** The page opens your messages on the phone and sends your answers. The person who puts it up could change it to read them, or to answer for you. Use the page only of someone you would let type into your sessions. If there is no such person, host the relay and the page yourself.
 - **It keeps running.** Frontdesk starts by itself at every login, until you take it off.
 - **It is a personal project.** There is no warranty and no support desk. On a work Mac, or with work code, ask first whether you are allowed to use it.
 
@@ -103,7 +104,7 @@ Each step says who can do it. **[Agent]**: an agent can do it, or you. **[You]**
 
 9. **[You] Put Frontdesk on the Home Screen.** Open the address that the Mac shows in Safari on the iPhone. Tap Share, then Add to Home Screen, then Add. Close Safari and open Frontdesk from its new icon, the bell.
 
-   You should see: Frontdesk asks for a code of 6 digits.
+   You should see: Frontdesk asks for a code of 8 digits.
 
 10. **[You] Type the code.** Press Enter on the Mac. It shows a code. Type it on the phone and tap Pair.
 
@@ -317,34 +318,37 @@ Only if you do not want to use your host's relay, or want to be a host yourself.
 
 ### Give Frontdesk to someone else
 
-You are their host then. They get a relay, a page and an invite of their own, never yours: one relay serves one Mac and one phone, and your page answers your sessions.
+You are their host then. They use your relay and your phone page, with a mailbox of their own that only their Mac and their phone can open. You need the server and the page of the part above. Before you begin, tell them the warning at the top about whoever hosts the page: that is you.
 
-18. **[You] Make their relay and invite.** They need a name that points at your server and an address for their page. `jane` is one short word for the person.
+18. **[You] Make their invite.** `jane` is one short word for the person.
 
    ```bash
-   deploy/guest.sh my-server jane jane-relay.example.org https://jane-page.example.org
+   cd ~/mydevelopment/frontdesk
+   node bin/frontdesk.mjs invite jane
    ```
 
    You should see: The place of their invite: `~/.frontdesk/invites/jane.txt`.
 
-19. **[You] Put up their page.**
+19. **[You] Give them three things.** Access to the code on GitHub, their invite in a private message, and this guide.
 
-   ```bash
-   deploy/page.sh https://jane-relay.example.org ~/Desktop/jane-page
-   ```
-
-20. **[You] Put up the demo, if they want a look first.** It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to one more address of its own, never the address of a real page. Make it again whenever you change the phone page.
+20. **[You] Put up the demo, if they want a look first.** It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to an address of its own, never the address of the real page. Make it again whenever you change the phone page.
 
    ```bash
    deploy/demo.sh ~/Desktop/frontdesk-demo
    ```
 
-21. **[You] Give them three things.** Access to the code on GitHub, their invite in a private message, and this guide.
-
-22. **[You] To end it.** This removes their relay, its data and the invite. Yours stays as it is.
+21. **[You] See who uses your relay.** It lists each person and the last report from their Mac, never what is in it. For a lost invite, add `--again` to the name: they get a new one and the old one stops.
 
    ```bash
-   deploy/guest.sh --remove my-server jane
+   node bin/frontdesk.mjs invite
+   ```
+
+22. **[You] When you change the page.** You upload it once and everybody has it. Someone whose Mac runs a version that is too old for it sees on the phone how to update.
+
+23. **[You] To end it.** Their Mac and phone are cut off at once, and their mailbox and invite are deleted. Yours stays as it is.
+
+   ```bash
+   node bin/frontdesk.mjs invite --remove jane
    ```
 
 ## Let an agent do it

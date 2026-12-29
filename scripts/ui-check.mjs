@@ -80,7 +80,7 @@ async function startLaptop() {
   let stopped = false; // a laptop left waiting would take the next pairing's key
   const done = runPairing({ relay: createRelayClient({ url: B, token: BROKER }), dir, ask: () => typed, say: (l) => said.push(l), waitMs: 500, pageUrl: P, now: () => (stopped ? Infinity : Date.now()) });
   const find = (re) => until(() => said.map((l) => re.exec(l)).find(Boolean)?.[1]);
-  const code = await find(/#pair=(\d{6})/);
+  const code = await find(/#pair=(\d+)/);
   // Ends the pairing with this answer to "y/N", also when the phone never sent its key.
   const finish = async (typedLine) => { answer(typedLine); await Promise.race([done, new Promise((r) => setTimeout(r, 4000))]); stopped = true; return done; };
   return { dir, code, finish, letters: () => find(/^Letters: (.+)$/) };
@@ -374,7 +374,7 @@ try {
     const x = await phone(P, () => Object.defineProperty(navigator, 'standalone', { get: () => true }));
     await x.pg.waitForSelector('#pairForm:not([hidden])', { timeout: 8000 }).catch(() => {});
     const offered = await visible(x.pg, '#pairCode') && await visible(x.pg, '#pairBtn') && !(await visible(x.pg, '#pairElsewhere'));
-    await x.pg.fill('#pairCode', lap.code, { timeout: 3000 }).catch(() => {});
+    await x.pg.fill('#pairCode', `${lap.code.slice(0, 4)} ${lap.code.slice(4)}`, { timeout: 3000 }).catch(() => {});
     await x.pg.click('#pairBtn', { timeout: 3000 }).catch(() => {});
     await x.pg.waitForSelector('#lettersView:not([hidden])', { timeout: 8000 }).catch(() => {});
     const mine = await text(x.pg, '#letters'), theirs = offered ? await lap.letters() : null;
@@ -846,6 +846,16 @@ try {
     `conn=${oldConn} said=${oldSaid.slice(0, 120)}`);
   await put(SNAP);
   await page.waitForSelector('#item-d1', { timeout: 9000 }).catch(() => {});
+
+  // A Mac whose Frontdesk is older than the page can show: the host uploads one page for everybody.
+  await put({ ...SNAP, shape: 0 });
+  await see(page, '#alertText', /older than this page/);
+  const update = await text(page, '#alertText');
+  check('a report from a Frontdesk that is too old says to update it, and shows nothing of it',
+    /frontdesk\.mjs update/.test(update) && (await text(page, '#connText')) === 'Update needed' && !(await visible(page, '#mainView')) && !(await page.$('#item-d1')), update.slice(0, 160));
+  await put(SNAP);
+  await page.waitForSelector('#item-d1', { timeout: 9000 }).catch(() => {});
+  check('after the update the report shows again', !!(await page.$('#item-d1')) && await visible(page, '#mainView') && !(await visible(page, '#alert')));
 
   // A snapshot sealed with other keys.
   const one = await makeKeyPair(), other = await makeKeyPair();

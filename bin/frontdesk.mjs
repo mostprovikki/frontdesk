@@ -5,6 +5,7 @@
 //   frontdesk update                       the newest version, and the service restarted
 //   frontdesk run                          the broker (polls herdr, LaunchBox, the relay; listens on nothing)
 //   frontdesk pair [--reset]               pair the phone (six letters to compare); --reset cuts the old phone off first
+//   frontdesk invite [<name> [--again] | --remove <name>]   the host of a relay: who else uses it, one more, one less
 //   frontdesk status                       what the broker last saw
 //   frontdesk notify <urgent|normal|low> "<title>"   raise an item
 //   frontdesk mute <minutes>               no pushes for 1 to 1440 minutes
@@ -26,7 +27,7 @@ import { loadPairing } from '../src/pairing.mjs';
 import { quietRepeats } from '../src/quiet.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const USAGE = 'usage: frontdesk setup | update | run | pair [--reset] | status | notify <urgent|normal|low> "<title>" | mute <minutes> | hold | resume | service install|uninstall|status';
+const USAGE = 'usage: frontdesk setup | update | run | pair [--reset] | invite [<name> [--again] | --remove <name>] | status | notify <urgent|normal|low> "<title>" | mute <minutes> | hold | resume | service install|uninstall|status';
 const fail = (msg, code = 2) => { console.error(`frontdesk: ${msg}`); process.exit(code); };
 
 // The broker's relay token: the profile config, else the local relay's own config file when the
@@ -184,6 +185,14 @@ async function pair(args) {
   } finally { rl.close(); }
 }
 
+async function invite(args) {
+  const [{ inviteCommand, readArgs, USAGE: usage }, { createRelayClient }] = await Promise.all([import('../src/invite.mjs'), import('../src/relay-client.mjs')]);
+  if (!readArgs(args)) { console.error(usage); process.exit(2); }
+  const cfg = loadConfig();
+  const r = await inviteCommand({ args, relay: createRelayClient({ url: cfg.relay.url, token: brokerToken(cfg) }), relayUrl: cfg.relay.url, page: publicUrl(cfg), dir: path.join(path.dirname(path.resolve(cfg.dir)), 'invites'), say: (l) => console.log(l) });
+  process.exitCode = r.ok ? 0 : 1;
+}
+
 async function service(args) {
   const [action] = args;
   if (args.length !== 1 || !['install', 'uninstall', 'status'].includes(action)) fail('service: install, uninstall or status');
@@ -209,6 +218,7 @@ async function main() {
   if (cmd === 'setup') return setup(args);
   if (cmd === 'update') return update(args);
   if (cmd === 'pair') return pair(args);
+  if (cmd === 'invite') return invite(args);
   if (cmd === 'service') return service(args);
   // The service's log, cut before anything can fail: a broker that dies at start is restarted again and again.
   if (cmd === 'run') (await import('../src/service.mjs')).cutLog(path.join(profileDir(), 'broker.log'));

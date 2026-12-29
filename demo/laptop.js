@@ -49,7 +49,7 @@ export function demoState(now) {
 // (test/broker.test.mjs compares the two).
 export function demoReport(s, now) {
   const { later: _later, ...rest } = s;
-  return { ...rest, laptopAt: now, pushFailingSince: null, pushError: null, items: s.items.map(({ agentId: _a, ...i }) => i) };
+  return { shape: 1, ...rest, laptopAt: now, pushFailingSince: null, pushError: null, items: s.items.map(({ agentId: _a, ...i }) => i) };
 }
 
 const agent = (s, id, status, now) => {

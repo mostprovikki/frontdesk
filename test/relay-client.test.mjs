@@ -49,11 +49,11 @@ test('poll gives the queued answers and the counter', async (t) => {
   assert.ok(Date.now() - waited >= 150);
 });
 
-test('startPairing sends the commitment and gives six digits', async (t) => {
+test('startPairing sends the commitment and gives eight digits', async (t) => {
   const r = await start(t);
   const client = createRelayClient({ url: r.url, token: BROKER });
   const code = await client.startPairing('commitment_1');
-  assert.match(code, /^\d{6}$/);
+  assert.match(code, /^\d{8}$/);
   const got = await fetch(r.url + '/api/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
   assert.equal((await got.json()).commit, 'commitment_1');
 });

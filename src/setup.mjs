@@ -12,7 +12,7 @@ const origin = (v) => {
   try { const u = new URL(v); return u.protocol === 'https:' && u.origin === v ? v : null; } catch { return null; }
 };
 
-// The invite: one line that whoever runs the relay makes for one person (deploy/guest.sh). It holds
+// The invite: one line that whoever runs the relay makes for one person (frontdesk invite). It holds
 // the relay's address and token and the address of the page, so it is a secret.
 const badInvite = () => new Error('That is not a whole invite. Copy the full line again; it starts with fd1_');
 const checked = (v) => {
@@ -125,7 +125,7 @@ export async function runSetup({ home, file, say, ask, missing, launchboxThere, 
     say('Now the phone page:');
     say(`  1. Open ${config.publicUrl} in Safari on the phone.`);
     say('  2. Tap Share, then Add to Home Screen, then Add.');
-    say('  3. Open Frontdesk from its new icon. It asks for a code of 6 digits.');
+    say('  3. Open Frontdesk from its new icon. It asks for a code of 8 digits.');
     await ask('Press Enter when it asks for the code.');
     if (!(await pair())?.ok) return stop('Not paired, so nothing was started. Run setup again; your answers are kept.');
   }

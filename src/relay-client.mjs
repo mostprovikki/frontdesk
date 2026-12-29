@@ -1,5 +1,5 @@
 // The broker's side of the relay: put the sealed snapshot, take the queued sealed answers, run a
-// pairing (the commitment goes in, a six-digit code comes out; then the phone's key, the reveal) or reset it. Outbound requests only. It passes
+// pairing (the commitment goes in, a code of 8 digits comes out; then the phone's key, the reveal) or reset it. Outbound requests only. It passes
 // envelopes through and opens nothing.
 export class RelayError extends Error {
   constructor(status, message) { super(message); this.name = 'RelayError'; this.status = status; }
@@ -35,5 +35,9 @@ export function createRelayClient({ url, token, fetchFn = fetch } = {}) {
     reveal: (pub, nonce) => call('POST', '/b/pairing/reveal', { pub, nonce }),
     cancelPairing: () => call('POST', '/b/pairing/cancel', {}),
     reset: () => call('POST', '/b/reset', {}),
+    // The host's three: who else uses this relay, a box for one more, and one less.
+    people: async () => (await call('GET', '/b/people')).people,
+    invite: async (name, again = false) => (await call('POST', '/b/people', { name, ...(again ? { again: true } : {}) })).token,
+    removePerson: (name) => call('POST', '/b/people/remove', { name }),
   };
 }

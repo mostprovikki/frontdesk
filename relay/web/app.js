@@ -136,7 +136,8 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
   // Pairing is offered to the Home Screen page (where the owner pairs: its icon opens with no
   // link), to a page opened by a pairing link, and to one that holds keys. Any other page (a push
   // tap opens the browser, not the Home Screen page) must not replace the real pairing.
-  const linkCode = () => (location.hash.match(/pair=(\d{6})/) || [])[1];
+  // 8 digits; a relay from before several people shared one gives 6.
+  const linkCode = () => (location.hash.match(/pair=(\d{8}|\d{6})(?!\d)/) || [])[1];
   const homeScreen = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   let linked = false, mayPair = false;
   let joining = false;  // a pairing is under way
@@ -697,6 +698,7 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
     conn(cls, word); banner(text);
   }
 
+  const OLDEST = 1; // the lowest shape of a report that this page can show (SHAPE in src/broker.mjs)
   async function refresh() {
     if (busy || joining) return; busy = true;
     const at = gen;
@@ -739,6 +741,12 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
       if (at !== gen) return;
       session.opened = true;
       const data = { ...o.value, now: state.now || Date.now() };
+      // One page serves several people, and each Mac is updated on its own.
+      if ((data.shape ?? 1) < OLDEST) {
+        clearPage(); view(''); conn('warn', 'Update needed');
+        banner('Frontdesk on your Mac is older than this page. On the Mac, in the frontdesk folder, run: node bin/frontdesk.mjs update');
+        return;
+      }
       if (!(Date.now() - data.laptopAt <= OFFLINE_MS)) {
         conn('bad', 'Laptop offline');
         banner(`The laptop has not reported since ${hm(data.laptopAt)}. What you see may be out of date; answers wait at the relay until it is back.`);
@@ -834,8 +842,8 @@ import { headline, greeting, hourColours, dialogLines, openItem, isNotice, pageM
     toLetters();
   }
   async function pair() {
-    const code = $('pairCode').value.trim();
-    if (!/^\d{6}$/.test(code)) { $('pairNote').textContent = 'The code has 6 digits.'; return; }
+    const code = $('pairCode').value.replace(/\s+/g, '');
+    if (!/^(\d{8}|\d{6})$/.test(code)) { $('pairNote').textContent = 'The code has 8 digits.'; return; }
     joining = true; $('pairBtn').disabled = true; $('pairNote').textContent = 'Pairing';
     try { await join(code); }
     catch { $('pairNote').textContent = `The pairing did not finish. ${AGAIN}`; }

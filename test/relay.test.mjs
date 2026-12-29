@@ -202,6 +202,9 @@ test('the broker poll returns nothing after its wait when no answer comes', asyn
 
 const COMMIT = 'commitment-abc_123', PUB_LAPTOP = 'laptop-pub_1', PUB_PHONE = 'phone-pub_1', NONCE = 'nonce_1';
 const json = (r) => r.json();
+// A wrong guess for the same pairing: its two digits, another secret.
+const wrongFor = (code) => code.slice(0, 2) + (code.slice(2) === '000000' ? '000001' : '000000');
+
 // Drives the laptop's and the phone's requests against one relay.
 function sides(r) {
   const b = (method, p, body) => r.call(method, p, { token: BROKER, body });
@@ -223,7 +226,7 @@ test('a pairing code comes only with a commitment', async (t) => {
   assert.equal((await r.call('POST', '/b/pairing', { token: BROKER, body: {} })).status, 400);
   assert.equal((await r.call('POST', '/b/pairing', { token: BROKER, body: { commit: 'has spaces!' } })).status, 400);
   assert.equal((await r.call('POST', '/b/pairing', { token: BROKER, body: { commit: 'a'.repeat(401) } })).status, 400);
-  assert.match(await s.start(), /^\d{6}$/);
+  assert.match(await s.start(), /^\d{8}$/);
 });
 
 test('the right code gives the token and the commitment, once', async (t) => {
@@ -323,7 +326,7 @@ test('each pairing gives a new phone token and the old one stops working', async
 test('five wrong codes cancel the code', async (t) => {
   const r = await start(); t.after(r.stop); const s = sides(r);
   const code = await s.start();
-  const wrong = code === '000000' ? '000001' : '000000';
+  const wrong = wrongFor(code);
   for (let i = 0; i < 5; i++) assert.equal((await s.fetchCode(wrong)).status, 403);
   assert.equal((await s.fetchCode(code)).status, 410);
 });
@@ -411,16 +414,18 @@ const limited = (res, msg) => {
 };
 const from = (address) => ({ 'x-forwarded-for': address });
 
-test('the pairing requests are limited for each address', async (t) => {
+test('the pairing requests are limited, for the address without a token and for the box with one', async (t) => {
   let clock = 1_000_000;
   const r = await start({ now: () => clock, rate: { pairPerMin: 3, perMin: 100 } }); t.after(r.stop); const s = sides(r);
   const code = await s.start();
-  const wrong = code === '000000' ? '000001' : '000000';
+  const wrong = wrongFor(code);
   for (let i = 0; i < 3; i++) assert.equal((await s.fetchCode(wrong)).status, 403);
   clock += 15_000;
   const over = await s.fetchCode(code);
   limited(over);
   assert.equal(over.headers.get('retry-after'), '45');
+  limited(await s.key('wrong'), 'the phone key is a pairing request');
+  for (let i = 0; i < 3; i++) assert.equal((await s.phoneReveal(PHONE)).status, 200);
   limited(await s.key(PHONE), 'the phone key is a pairing request');
   limited(await s.phoneReveal(PHONE), 'the reveal wait is a pairing request');
   assert.equal((await s.state(PHONE)).status, 200, 'the other requests are counted apart, and the token is unchanged');
@@ -431,8 +436,8 @@ test('the pairing requests are limited for each address', async (t) => {
 test('other requests have a looser limit', async (t) => {
   let clock = 1_000_000;
   const r = await start({ now: () => clock, allowOrigin: PAGE, rate: { pairPerMin: 2, perMin: 5 } }); t.after(r.stop);
-  for (let i = 0; i < 4; i++) assert.equal((await r.call('GET', '/api/state', { token: PHONE })).status, 200);
-  assert.equal((await r.call('GET', '/api/state', { token: 'wrong' })).status, 401);
+  for (let i = 0; i < 5; i++) assert.equal((await r.call('GET', '/api/state', { token: PHONE })).status, 200);
+  for (let i = 0; i < 5; i++) assert.equal((await r.call('GET', '/api/state', { token: 'wrong' })).status, 401);
   const over = await r.call('GET', '/api/state', { token: PHONE, headers: { origin: PAGE } });
   limited(over);
   assert.equal(over.headers.get('access-control-allow-origin'), PAGE, 'the page can read the refusal');
@@ -451,11 +456,11 @@ test('other requests have a looser limit', async (t) => {
 
 test('a limited address does not slow another one', async (t) => {
   const r = await start({ now: () => 1_000_000, trustProxy: true, rate: { pairPerMin: 1, perMin: 2 } }); t.after(r.stop);
-  const state = (a) => r.call('GET', '/api/state', { token: PHONE, headers: from(a) });
+  const state = (a) => r.call('GET', '/api/state', { token: 'wrong', headers: from(a) });
   const fetchCode = (a) => r.call('POST', '/api/pair', { body: { code: '000000' }, headers: from(a) });
-  for (let i = 0; i < 2; i++) assert.equal((await state('192.0.2.1')).status, 200);
+  for (let i = 0; i < 2; i++) assert.equal((await state('192.0.2.1')).status, 401);
   limited(await state('192.0.2.1'));
-  assert.equal((await state('192.0.2.2')).status, 200);
+  assert.equal((await state('192.0.2.2')).status, 401);
   assert.equal((await fetchCode('192.0.2.1')).status, 410);
   limited(await fetchCode('192.0.2.1'));
   assert.equal((await fetchCode('192.0.2.2')).status, 410);
@@ -465,13 +470,13 @@ test('the address comes from the proxy header only when trustProxy is on', async
   const seen = async (opts) => {
     const r = await start({ now: () => 1_000_000, rate: { pairPerMin: 1, perMin: 1 }, ...opts }); t.after(r.stop);
     const out = [];
-    for (const a of ['192.0.2.1', '192.0.2.2', '198.51.100.9, 192.0.2.2']) out.push((await r.call('GET', '/api/state', { token: PHONE, headers: from(a) })).status);
-    out.push((await r.call('GET', '/api/state', { token: PHONE })).status);
+    for (const a of ['192.0.2.1', '192.0.2.2', '198.51.100.9, 192.0.2.2']) out.push((await r.call('GET', '/api/state', { token: 'wrong', headers: from(a) })).status);
+    out.push((await r.call('GET', '/api/state', { token: 'wrong' })).status);
     return out;
   };
-  assert.deepEqual(await seen({}), [200, 429, 429, 429], 'off: the header is ignored, one socket address');
+  assert.deepEqual(await seen({}), [401, 429, 429, 429], 'off: the header is ignored, one socket address');
   // On: the last entry is the one the proxy wrote; with no header the socket's address counts.
-  assert.deepEqual(await seen({ trustProxy: true }), [200, 200, 429, 200]);
+  assert.deepEqual(await seen({ trustProxy: true }), [401, 401, 429, 401]);
 });
 
 test('the queue refuses past its cap and drops nothing', async (t) => {

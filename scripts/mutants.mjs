@@ -103,6 +103,20 @@ const MUTANTS = [
     find: 'if (joined) newPhoneToken();', to: 'newPhoneToken();' },
   { name: 'broker: a push with no page address carries a link', file: 'src/broker.mjs',
     find: "(base() ? { url: `${base()}${rest}` } : {})", to: "({ url: `${base()}${rest}` })" },
+  { name: 'relay: a guest can add and remove people', file: 'relay/relay.mjs',
+    find: "if (who !== HOST) return send(res, 403,", to: "if (false) return send(res, 403," },
+  { name: 'relay: a new guest gets the file of an earlier one', file: 'relay/relay.mjs',
+    find: 'if (hostFile) fs.rmSync(guestFile(name), { force: true });', to: '' },
+  { name: 'relay: a removed box still writes its file', file: 'relay/relay.mjs',
+    find: 'if (!dataFile || gone) return;', to: 'if (!dataFile) return;' },
+  { name: 'relay: the old invite still works after a new one', file: 'relay/relay.mjs',
+    find: 'setBroker(hash) { brokerHash = hash; this.wake(); }', to: 'setBroker() { this.wake(); }' },
+  { name: 'relay: two pairings can have the same two digits', file: 'relay/relay.mjs',
+    find: '.filter((x) => !used.has(x));', to: '.slice(0, 1);' },
+  { name: 'relay: a good token counts for its address', file: 'relay/relay.mjs',
+    find: "who === null ? `address ${addressOf(req)}` :", to: 'true ? `address ${addressOf(req)}` :' },
+  { name: "relay: a guest's token is kept as it is", file: 'relay/relay.mjs',
+    find: "people[name] = { brokerHash: hash.toString('hex'),", to: "people[name] = { token, brokerHash: hash.toString('hex')," },
 ];
 
 // The page's guards. Their gate is the page checks, and "check" names the one that must fail.
@@ -141,6 +155,9 @@ const PAGE_MUTANTS = [
   { name: 'page: answers are not sent one at a time', file: 'relay/web/app.js',
     check: 'two quick taps arrive in order',
     find: 'const post = (body, note) => (queue = queue.then(() => sendAnswer(body, note)));', to: 'const post = (body, note) => sendAnswer(body, note);' },
+  { name: 'page: a report that is too old is shown', file: 'relay/web/app.js',
+    check: 'a report from a Frontdesk that is too old says to update it, and shows nothing of it',
+    find: 'if ((data.shape ?? 1) < OLDEST) {', to: 'if (false) {' },
 ];
 
 const args = process.argv.slice(2);

@@ -64,7 +64,7 @@ async function pairWithPhone(t, { answer = 'y', dir = tmp(t) } = {}) {
   let phoneRun;
   const say = (line) => {
     said.push(line);
-    const m = /#pair=(\d{6})/.exec(line);
+    const m = /#pair=(\d+)/.exec(line);
     if (m) phoneRun = phoneHalf(r.url, m[1]);
   };
   const result = await runPairing({ relay: r.client, dir, ask: async () => answer, say, now: Date.now, waitMs: 500, pageUrl: PAGE });
@@ -152,7 +152,7 @@ test('no phone within 10 minutes ends with no pairing', async (t) => {
   let code = null, asked = false;
   const result = await runPairing({
     relay: r.client, dir, ask: async () => { asked = true; return 'y'; },
-    say: (l) => { code ||= /#pair=(\d{6})/.exec(l)?.[1]; }, now: fastClock(), waitMs: 0, pageUrl: PAGE,
+    say: (l) => { code ||= /#pair=(\d+)/.exec(l)?.[1]; }, now: fastClock(), waitMs: 0, pageUrl: PAGE,
   });
   assert.equal(result.ok, false);
   assert.equal(asked, false, 'it asked nothing');
