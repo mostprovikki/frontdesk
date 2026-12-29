@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { savePairing, deletePairing } from '../src/pairing.mjs';
 import { pairCommand } from '../src/pair.mjs';
 import { makeKeyPair, exportPublic, exportPrivate, deriveKeys, seal, open, nextCounter } from '../relay/web/seal.js';
+import { demoState, demoAnswer, demoReport } from '../demo/laptop.js';
 import { fakeHerdr, agentRow } from './fakes/herdr-fake.mjs';
 import { startLaunchBoxFake, inboxBody, projectRow, projectsBody } from './fakes/launchbox-fake.mjs';
 
@@ -1182,4 +1183,27 @@ test('with LaunchBox switched off nothing asks for it, and nothing is said to be
   s.spool.put({ type: 'hold' }); await s.at(5000);
   s.spool.put({ type: 'resume' }); await s.at(5000);
   assert.ok(!s.logs.some((l) => /LaunchBox/.test(l)), s.logs.join(' | '));
+});
+
+// The demo shows made-up reports in the real page. When a report gains or loses a field, the demo follows.
+test('the made-up report of the demo has the fields of the real one', async (t) => {
+  const s = await setup(t);
+  s.blocked();
+  await s.at(0); await s.at(0, 'launchbox'); await s.at(20_000);
+  const first = openItems(s)[0];
+  await s.answer({ id: first.id, action: 'dialog.allow', code: first.code });
+  await s.broker.tick('relay');
+  s.setRows([{ kind: 'handed-back', projectId: 'p1', projectName: 'notes-site', beadId: 'b-3', title: 'Tidy', runId: 'r3', status: 'fail', reason: 'gates failed', capped: false, until: null }]);
+  s.setWaiting([{ projectId: 'p1', projectName: 'notes-site', branch: 'bead/b-4', beadId: 'b-4', title: 'Add the export button' }]);
+  await s.at(30_000, 'launchbox'); await s.at(60_000, 'minute');
+  const demo = demoState(T0);
+  demoAnswer(demo, { id: 'd1', action: 'dialog.allow', code: 'demo-d1' }, T0);
+  demo.answers.push({ n: 1, ok: true, status: 200, error: null, at: T0 }); // as startDemo does
+  const [real, made] = [s.broker.snapshot(), demoReport(demo, T0)].map((r) => JSON.parse(JSON.stringify(r)));
+  assert.deepEqual(Object.keys(made).sort(), Object.keys(real).sort());
+  for (const list of ['agents', 'projects', 'items', 'recent', 'waiting', 'answers']) {
+    assert.ok(real[list].length > 0, `the real report has ${list}`);
+    for (const row of made[list]) assert.deepEqual(Object.keys(row).sort(), Object.keys(real[list][0]).sort(), list);
+  }
+  assert.deepEqual(Object.keys(made.usage).sort(), Object.keys(real.usage ?? { fiveHour: 0, sevenDay: 0 }).sort());
 });

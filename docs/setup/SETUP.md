@@ -6,7 +6,7 @@ Frontdesk tells your iPhone when a Claude Code session on your Mac needs you, an
 
 ## Read this first
 
-Frontdesk connects your phone to a program that runs commands on your Mac. Know this before you install anything.
+Frontdesk connects your phone to a program that runs commands on your Mac. Know this before you install anything. Only want a look? Ask your host for the demo: it is the phone page with made-up sessions, and you install nothing.
 
 ### What you let in
 
@@ -82,7 +82,15 @@ Each step says who can do it. **[Agent]**: an agent can do it, or you. **[You]**
 
    You should see: A folder named `frontdesk` in your home folder.
 
-7. **[You] Run the setup.** It asks four things: your invite, the folder of your projects, the address from Bark, and whether a test push arrived. The two secrets stay hidden while you paste them.
+7. **[Agent] Make a sample project.** Start with something you can afford to lose. Frontdesk sees only the folders you name, so your real projects stay out of it for now.
+
+   ```bash
+   mkdir -p ~/frontdesk-test/hello
+   ```
+
+   You should see: A folder `frontdesk-test` in your home folder, with an empty project `hello` in it.
+
+8. **[You] Run the setup.** It asks four things: your invite, the folder of your projects (answer `~/frontdesk-test`), the address from Bark, and whether a test push arrived. The two secrets stay hidden while you paste them.
 
    ```bash
    cd ~/frontdesk
@@ -93,27 +101,50 @@ Each step says who can do it. **[Agent]**: an agent can do it, or you. **[You]**
 
 ### Pair the phone
 
-8. **[You] Put Frontdesk on the Home Screen.** Open the address that the Mac shows in Safari on the iPhone. Tap Share, then Add to Home Screen, then Add. Close Safari and open Frontdesk from its new icon, the bell.
+9. **[You] Put Frontdesk on the Home Screen.** Open the address that the Mac shows in Safari on the iPhone. Tap Share, then Add to Home Screen, then Add. Close Safari and open Frontdesk from its new icon, the bell.
 
    You should see: Frontdesk asks for a code of 6 digits.
 
-9. **[You] Type the code.** Press Enter on the Mac. It shows a code. Type it on the phone and tap Pair.
+10. **[You] Type the code.** Press Enter on the Mac. It shows a code. Type it on the phone and tap Pair.
 
    You should see: Six letters on the phone, and six on the Mac.
 
-10. **[You] Compare the letters yourself.** Only if all six are the same: tap They match on the phone, then type `y` on the Mac. If they differ, tap They differ and type `n`: someone may be in between. Never let an agent do this step.
+11. **[You] Compare the letters yourself.** Only if all six are the same: tap They match on the phone, then type `y` on the Mac. If they differ, tap They differ and type `n`: someone may be in between. Never let an agent do this step.
 
    You should see: The Mac says "Done", and the phone shows its first page.
 
-11. **[You] Try it.** Start herdr, go to a project in the folder you named, and start Claude Code there.
+### Try it with the sample project
+
+12. **[You] Start a session.** Start herdr first, then type the other two lines inside it. Claude Code asks whether you trust the folder: choose Yes.
 
    ```bash
    herdr
-   cd ~/code/my-project
+   cd ~/frontdesk-test/hello
    claude
    ```
 
    You should see: The session is on the phone, under Sessions, within a few seconds.
+
+13. **[You] Make it ask you something.** Type this to Claude, then leave the question on the Mac alone. If Claude makes the file without asking, press Shift+Tab until the line under the text box no longer says auto or accept edits, and ask for `hello-2.txt`.
+
+   ```bash
+   Create a file hello.txt with one friendly line in it.
+   ```
+
+   You should see: The question is on the phone, under Needs you, within about half a minute. A push follows. It can take 2 minutes while you are using the Mac.
+
+14. **[You] Answer from the phone.** Tap Allow. Then ask for one more file and tap Deny, to see that too.
+
+   You should see: After Allow, Claude goes on by itself on the Mac, and the file is in `~/frontdesk-test/hello`. After Deny, there is no second file.
+
+15. **[You] Add your real projects, when you trust it.** Run the setup again. At the folders, type the ones you want, with commas between them, for example `~/frontdesk-test, ~/code`. Press Enter at the two secrets to keep them, and type `y` when the test push arrives.
+
+   ```bash
+   cd ~/frontdesk
+   node bin/frontdesk.mjs setup
+   ```
+
+   You should see: Sessions in those folders show on the phone too.
 
 ### Every day
 
@@ -132,7 +163,7 @@ Each step says who can do it. **[Agent]**: an agent can do it, or you. **[You]**
 |---|---|
 | No push for a question | If you used the Mac in the last minute, a push waits 2 minutes. After that: is Bark allowed to notify, is a mute on, does a Focus block it? |
 | "Laptop offline" on the phone | The Mac sleeps, its lid is closed, or it has no network. |
-| No sessions on the phone | The session is not in herdr, or its project is not in a folder you named. Run setup again to change the folders; Enter keeps the other answers. |
+| No sessions on the phone | The session is not in herdr, or its project is not in a folder you named. Run setup again to change the folders; Enter keeps the two secrets. |
 | "You are in the browser" | Open Frontdesk from the bell on the Home Screen, not from Safari. |
 | "herdr cannot be reached" | Start herdr. If it is running, look at its version with `herdr --version`: Frontdesk was tested with 0.9.1. |
 | Anything else | Read the last lines of `~/.frontdesk/personal/broker.log`. It holds no keys, so you can show it to your host. It can name your projects. |
@@ -185,7 +216,7 @@ LaunchBox runs Claude Code tasks on a schedule, with nobody watching. **It can r
 
    You should see: The LaunchBox page in your browser. It may ask for Touch ID once, to approve its own limits.
 
-5. **[You] Let Frontdesk watch it.** Run the setup again and press Enter for each answer you keep.
+5. **[You] Let Frontdesk watch it.** Run the setup again. Press Enter for each answer you keep, and type `y` when the test push arrives.
 
    ```bash
    cd ~/mydevelopment/frontdesk
@@ -302,9 +333,15 @@ You are their host then. They get a relay, a page and an invite of their own, ne
    deploy/page.sh https://jane-relay.example.org ~/Desktop/jane-page
    ```
 
-20. **[You] Give them three things.** Access to the code on GitHub, their invite in a private message, and this guide.
+20. **[You] Put up the demo, if they want a look first.** It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to one more address of its own, never the address of a real page. Make it again whenever you change the phone page.
 
-21. **[You] To end it.** This removes their relay, its data and the invite. Yours stays as it is.
+   ```bash
+   deploy/demo.sh ~/Desktop/frontdesk-demo
+   ```
+
+21. **[You] Give them three things.** Access to the code on GitHub, their invite in a private message, and this guide.
+
+22. **[You] To end it.** This removes their relay, its data and the invite. Yours stays as it is.
 
    ```bash
    deploy/guest.sh --remove my-server jane

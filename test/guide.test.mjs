@@ -30,10 +30,17 @@ test('every command of this repo that the guide names exists', () => {
 
 test('the words it quotes from the phone page and the setup are the real ones', () => {
   const page = read('relay/web/index.html') + read('relay/web/app.js'), setup = read('src/setup.mjs');
-  for (const t of ['They match', 'They differ', 'Laptop offline', 'You are in the browser', 'herdr cannot be reached', 'Mute 1 hour']) {
+  for (const t of ['They match', 'They differ', 'Laptop offline', 'You are in the browser', 'herdr cannot be reached', 'Mute 1 hour', 'Needs you', 'Allow', 'Deny']) {
     assert.ok(all.includes(t), `the guide says "${t}"`); assert.ok(page.includes(t), `the page says "${t}"`);
   }
   for (const t of ['LaunchBox is on this Mac, so Frontdesk watches it too.', 'Done']) { assert.ok(all.includes(t)); assert.ok(setup.includes(t), t); }
+});
+
+test('the sample project is there before setup asks for its folder, and the first try uses it', () => {
+  const at = (re) => { const i = steps.findIndex((s) => re.test(`${s.cmd || ''}`)); assert.ok(i >= 0, String(re)); return i; };
+  const setup = steps.findIndex((s) => s.title === 'Run the setup');
+  assert.ok(at(/mkdir -p ~\/frontdesk-test\/hello/) < setup && setup < at(/cd ~\/frontdesk-test\/hello\nclaude/));
+  assert.match(steps[setup].text, /~\/frontdesk-test/);
 });
 
 test('the warning comes first, and an agent is never given a secret or the letters', async () => {

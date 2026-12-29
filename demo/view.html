@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Frontdesk demo</title>
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="build" content="">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="system.css">
+<style>
+  /* The page in the frame decides the theme; view.js copies it here. */
+  html[data-theme="light"] { color-scheme: light; }
+  body { min-height: 100dvh; display: flex; flex-direction: column; -webkit-text-size-adjust: 100%; }
+  .top {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+    padding: calc(14px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) 14px calc(20px + env(safe-area-inset-left));
+  }
+  .bell { width: 30px; height: 30px; flex: none; border-radius: 8px; background: var(--ink); color: var(--sun); padding: 5px; }
+  .who { display: flex; align-items: center; gap: 12px; flex: 1 1 300px; min-width: 0; }
+  .who h1 { margin: 0; font-size: 17px; line-height: 1.25; font-weight: 700; letter-spacing: -.02em; }
+  .who p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
+  .who a { color: var(--info-ink); font-weight: 600; }
+  .segs { border-radius: 12px; }
+  .seg { height: 38px; padding: 0 14px; border-radius: 10px; justify-content: center; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+  .seg[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+  .top .btn { height: 44px; padding: 0 16px; border-radius: 12px; font-size: 13.5px; font-weight: 600; }
+  :is(.seg, .top .btn, .who a):focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+
+  .stage { flex: 1 1 auto; min-height: 320px; position: relative; margin: 6px 16px calc(16px + env(safe-area-inset-bottom)); }
+  /* view.js sets --w and --h, the size of the device, and --k, the scale that makes it fit. */
+  .device {
+    position: absolute; left: 50%; top: 0; box-sizing: border-box; width: var(--w); height: var(--h); overflow: hidden;
+    transform: translateX(-50%) scale(var(--k, 1)); transform-origin: 50% 0;
+    display: grid; background: var(--page); border: 10px solid var(--line-strong);
+  }
+  .device iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .bar { display: flex; align-items: center; color: var(--ink); font-size: 14.5px; font-weight: 600; }
+  .bar i { display: block; }
+  /* The strips a phone keeps free: the clock, and the line at the bottom. */
+  [data-device="phone"] { border-radius: 58px; grid-template-rows: 47px minmax(0, 1fr) 30px; }
+  [data-device="phone"] .bar--a { padding: 6px 34px 0; }
+  [data-device="phone"] .bar--b { justify-content: center; background: var(--surface); }
+  .bar--b i { width: 134px; height: 5px; border-radius: 3px; background: var(--ink); }
+  [data-device="side"] { border-radius: 58px; grid-template: minmax(0, 1fr) 20px / 47px minmax(0, 1fr) 47px; }
+  [data-device="side"] .bar--a { display: none; }
+  [data-device="side"] iframe { grid-area: 1 / 2; }
+  [data-device="side"] .bar--b { grid-area: 2 / 1 / 3 / 4; justify-content: center; }
+  [data-device="laptop"] { border-width: 2px; border-radius: 14px; grid-template-rows: 40px minmax(0, 1fr); }
+  [data-device="laptop"] .bar--a { gap: 8px; padding: 0 14px; background: var(--surface-3); }
+  [data-device="laptop"] .bar--a span, [data-device="laptop"] .bar--b { display: none; }
+  .bar--a i { display: none; }
+  [data-device="laptop"] .bar--a i { display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--line-strong); }
+  .stage .banner { max-width: 520px; margin: 24px auto; }
+  @media (max-width: 760px) {
+    .top { gap: 10px; }
+    .segs { flex: 1 1 auto; }
+    .seg { flex: 1 1 auto; height: 44px; padding: 0 9px; }
+    .top .btn { height: 50px; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="who">
+    <svg class="bell" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5.6" r="1.5"/><path d="M4.6 16a7.4 7.4 0 0 1 14.8 0z"/><rect x="3" y="17.4" width="18" height="2.2" rx="1.1"/></svg>
+    <div>
+      <h1>Frontdesk demo</h1>
+      <p>Everything here is made up. Try any button: nothing reaches a Mac. <a id="full" href="./">Open it full screen</a></p>
+    </div>
+  </div>
+  <div class="segs" role="group" aria-label="Show it on">
+    <button class="seg" type="button" data-show="phone" aria-pressed="false">Phone</button>
+    <button class="seg" type="button" data-show="side" aria-pressed="false">Phone, sideways</button>
+    <button class="seg" type="button" data-show="laptop" aria-pressed="false">Laptop</button>
+  </div>
+  <div class="segs" role="group" aria-label="Appearance">
+    <button class="seg" type="button" data-look="light" aria-pressed="false">Light</button>
+    <button class="seg" type="button" data-look="dark" aria-pressed="false">Dark</button>
+  </div>
+  <button id="again" class="btn" type="button">Start again</button>
+</header>
+<main class="stage" id="stage">
+  <div class="banner" id="failed" role="alert" hidden>The demo could not be loaded. Check your connection, then tap Start again.</div>
+  <div class="device" id="device">
+    <div class="bar bar--a" aria-hidden="true"><i></i><i></i><i></i><span>9:41</span></div>
+    <iframe id="frame" title="Frontdesk, with made-up sessions"></iframe>
+    <div class="bar bar--b" aria-hidden="true"><i></i></div>
+  </div>
+</main>
+<script type="module" src="view.js"></script>
+</body>
+</html>

@@ -1,7 +1,9 @@
-// The practice page's laptop. deploy/practice.sh puts this file in front of a copy of app.js, so the
+// The demo page's laptop. deploy/demo.sh puts this file in front of a copy of app.js, so the
 // page a new person tries is the real one: it opens sealed snapshots and seals its answers. The Mac,
 // the relay and the sessions behind it are made up here, in the page. The page asks no host but its
 // own, and the real page's build (deploy/page.sh) never contains this file.
+
+// demo/view.html shows this page in a frame the size of a phone or a laptop.
 
 // The answers copy the broker's own words and numbers (src/actions.mjs, src/broker.mjs).
 const ok = () => ({ ok: true, status: 200, error: null });
@@ -10,7 +12,7 @@ const MIN = 60_000;
 
 const DIALOG = ' Bash command\n npm install date-kit\n Add the date library\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to proceed?\n 1. Yes\n 2. No';
 
-export function practiceState(now) {
+export function demoState(now) {
   const iso = (ago) => new Date(now - ago).toISOString();
   return {
     herdr: 'ok', launchbox: 'ok', launchboxPause: 'off', hold: false, muteUntil: 0,
@@ -32,7 +34,7 @@ export function practiceState(now) {
       { id: 't1', kind: 'turn', title: 'garden-diary: asks you something', detail: 'The watering page works, and its 14 tests pass.\n\nShould the reminder come at 7:00 or at 18:00?', actions: ['session.reply'], cls: 'normal', created: now - 3 * MIN, state: 'open', agentId: 'w1:p2' },
       { id: 'b1', kind: 'bead', title: 'Handed back: Show the trail length in miles', detail: 'I could not finish. Two tests expect kilometres, and the task does not say which one is right.', actions: ['bead.retry', 'bead.skip'], cls: 'normal', created: now - 12 * MIN, state: 'open' },
       { id: 'r1', kind: 'run', title: 'Run failed: nightly backup', detail: 'status: timeout after 30 minutes', actions: [], cls: 'low', created: now - 200 * MIN, state: 'open' },
-    ].map((i) => ({ ...i, code: `practice-${i.id}` })),
+    ].map((i) => ({ ...i, code: `demo-${i.id}` })),
     recent: [
       { id: 'x1', kind: 'dialog', title: 'Do you want to run npm test?', state: 'answered', answer: 'dialog.allow', result: 'done', closedAt: now - 41 * MIN },
       { id: 'x2', kind: 'dialog', title: 'Do you want to create notes.md?', state: 'desk', answer: null, result: null, closedAt: now - 75 * MIN },
@@ -43,14 +45,21 @@ export function practiceState(now) {
   };
 }
 
+// What the Mac would report: the fields of snapshot() in src/broker.mjs, no more and no fewer
+// (test/broker.test.mjs compares the two).
+export function demoReport(s, now) {
+  const { later: _later, ...rest } = s;
+  return { ...rest, laptopAt: now, pushFailingSince: null, pushError: null, items: s.items.map(({ agentId: _a, ...i }) => i) };
+}
+
 const agent = (s, id, status, now) => {
   const a = s.agents.find((x) => x.id === id);
   if (a) Object.assign(a, { status, seq: a.seq + 1, sinceMs: now });
 };
-const raise = (s, item) => { if (!s.items.some((i) => i.id === item.id)) s.items.unshift({ state: 'open', cls: 'normal', code: `practice-${item.id}`, ...item }); };
+const raise = (s, item) => { if (!s.items.some((i) => i.id === item.id)) s.items.unshift({ state: 'open', cls: 'normal', code: `demo-${item.id}`, ...item }); };
 
 // What happens by itself: a session works for a while after an answer, and a new question arrives.
-export function practiceTick(s, now) {
+export function demoTick(s, now) {
   const due = s.later.filter((l) => l.at <= now);
   s.later = s.later.filter((l) => l.at > now);
   for (const l of due) {
@@ -61,7 +70,7 @@ export function practiceTick(s, now) {
 }
 
 // One answer from the phone, as the Mac would take it.
-export function practiceAnswer(s, a, now) {
+export function demoAnswer(s, a, now) {
   const act = a.action;
   if (act === 'policy.mute') { s.muteUntil = now + a.minutes * MIN; return ok(); }
   if (act === 'policy.resume') { s.muteUntil = 0; return ok(); }
@@ -101,13 +110,20 @@ export function practiceAnswer(s, a, now) {
 }
 
 // Takes the place of the relay and of the pairing. crypto: the functions of seal.js.
-export async function startPractice({ makeKeyPair, exportPublic, deriveKeys, seal, open, nextCounter }) {
-  const TOKEN = 'frontdeskToken', PRETEND = 'practice';
+export async function startDemo({ makeKeyPair, exportPublic, deriveKeys, seal, open, nextCounter }) {
+  const framed = window.top !== window;
+  // A computer gets the viewer, where it can see the phone too. The app behind this line never starts.
+  if (!framed && matchMedia('(min-width: 900px) and (pointer: fine)').matches) {
+    location.replace('view.html');
+    await new Promise(() => {});
+  }
+  const TOKEN = 'frontdeskToken', PRETEND = 'demo';
   // A real pairing at this address must not be lost: then this page does nothing at all.
   if ((localStorage.getItem(TOKEN) ?? PRETEND) !== PRETEND) {
-    document.getElementById('practiceText').textContent = 'This address already holds a real pairing, so the practice page did not start.';
+    document.getElementById('demoText').textContent = 'This address already holds a real pairing, so the demo did not start.';
     throw new Error('a real pairing is stored here');
   }
+  document.querySelector('.demo').hidden = framed; // the viewer says it around the frame
   const mac = await makeKeyPair({ extractable: false }), phone = await makeKeyPair({ extractable: false });
   const laptopPublic = await exportPublic(mac.publicKey), phonePublic = await exportPublic(phone.publicKey);
   const keys = await deriveKeys(mac.privateKey, phonePublic, laptopPublic, phonePublic);
@@ -125,7 +141,7 @@ export async function startPractice({ makeKeyPair, exportPublic, deriveKeys, sea
   });
   localStorage.setItem(TOKEN, PRETEND);
 
-  const s = practiceState(Date.now());
+  const s = demoState(Date.now());
   s.later.push({ at: Date.now() + 60_000, agentId: 'w1:p3', status: 'blocked', item: {
     id: 'd2', kind: 'dialog', title: 'Do you want to create legend.md?', detail: ' Create file\n legend.md\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to create legend.md?\n 1. Yes\n 2. No', actions: ['dialog.allow', 'dialog.deny'], agentId: 'w1:p3' } });
   let n = 0, last = 0;
@@ -133,10 +149,9 @@ export async function startPractice({ makeKeyPair, exportPublic, deriveKeys, sea
   const pretendRelay = async (method, path, body) => {
     const now = Date.now();
     if (method === 'GET' && path === '/api/state') {
-      practiceTick(s, now);
-      const { later: _l, ...snapshot } = s;
+      demoTick(s, now);
       n = nextCounter(n, now);
-      return reply(200, { sealed: await seal(keys.toPhone, { dir: 'to-phone', pid: keys.pid, n }, { ...snapshot, laptopAt: now }), now, laptopSeenAt: now });
+      return reply(200, { sealed: await seal(keys.toPhone, { dir: 'to-phone', pid: keys.pid, n }, demoReport(s, now)), now, laptopSeenAt: now });
     }
     if (method === 'POST' && path === '/api/answer') {
       const o = await open(keys.toLaptop, { dir: 'to-laptop', pid: keys.pid, last }, body.sealed);
@@ -144,17 +159,17 @@ export async function startPractice({ makeKeyPair, exportPublic, deriveKeys, sea
       last = o.n;
       // As on a real Mac, the answer is acted on a moment later and shows in the next report.
       setTimeout(() => {
-        const r = practiceAnswer(s, o.value, Date.now());
+        const r = demoAnswer(s, o.value, Date.now());
         s.answers = [...s.answers, { n: o.n, ...r, at: Date.now() }].slice(-20);
       }, 900);
       return reply(202, { ok: true });
     }
-    return reply(404, { error: 'the practice page cannot pair' });
+    return reply(404, { error: 'the demo cannot pair' });
   };
   const real = globalThis.fetch.bind(globalThis);
   globalThis.fetch = async (url, init = {}) => {
-    const at = new URL(url, location.href);
-    if (at.origin === location.origin) return real(url, init);
+    const at = new URL(url, document.baseURI); // in the viewer's frame, location is about:srcdoc
+    if (at.origin === self.origin) return real(url, init);
     return pretendRelay(init.method || 'GET', at.pathname, init.body ? JSON.parse(init.body) : undefined);
   };
 }

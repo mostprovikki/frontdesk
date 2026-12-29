@@ -10,7 +10,7 @@ export default {
 
   warning: {
     title: 'Read this first',
-    intro: 'Frontdesk connects your phone to a program that runs commands on your Mac. Know this before you install anything.',
+    intro: 'Frontdesk connects your phone to a program that runs commands on your Mac. Know this before you install anything. Only want a look? Ask your host for the demo: it is the phone page with made-up sessions, and you install nothing.',
     risks: [
       ['A tap runs commands on your Mac', 'Allow on the phone runs that command, as you. A reply you type is typed into the session, and a session that does not ask first can act on it at once.'],
       ['Your unlocked phone is a key', 'Whoever holds it can answer for you. Use a passcode and Face ID. If the phone is lost, run `node bin/frontdesk.mjs pair --reset` on the Mac at once.'],
@@ -53,7 +53,8 @@ export default {
         { who: 'agent', title: 'Install the tools', text: 'No Homebrew yet? Get it from [brew.sh](https://brew.sh) first.', cmd: 'brew install node herdr git gh\nbrew install --cask claude-code', see: 'Both commands end without an error.' },
         { who: 'you', title: 'Sign in, once each', text: 'Log in to Claude in the first program and leave it with `/exit`. In the second, choose GitHub.com, then HTTPS, then Yes, then the web browser.', cmd: 'claude\ngh auth login', see: '`gh auth status` says you are logged in.' },
         { who: 'agent', title: 'Get Frontdesk', text: 'Your host must have given your GitHub account access first.', cmd: `gh repo clone ${REPO}/frontdesk ~/frontdesk`, see: 'A folder named `frontdesk` in your home folder.' },
-        { who: 'you', title: 'Run the setup', text: 'It asks four things: your invite, the folder of your projects, the address from Bark, and whether a test push arrived. The two secrets stay hidden while you paste them.', cmd: 'cd ~/frontdesk\nnode bin/frontdesk.mjs setup', see: 'A push that says "Test", then the address of your phone page. Leave this window open.' },
+        { who: 'agent', title: 'Make a sample project', text: 'Start with something you can afford to lose. Frontdesk sees only the folders you name, so your real projects stay out of it for now.', cmd: 'mkdir -p ~/frontdesk-test/hello', see: 'A folder `frontdesk-test` in your home folder, with an empty project `hello` in it.' },
+        { who: 'you', title: 'Run the setup', text: 'It asks four things: your invite, the folder of your projects (answer `~/frontdesk-test`), the address from Bark, and whether a test push arrived. The two secrets stay hidden while you paste them.', cmd: 'cd ~/frontdesk\nnode bin/frontdesk.mjs setup', see: 'A push that says "Test", then the address of your phone page. Leave this window open.' },
       ],
     },
     {
@@ -61,7 +62,14 @@ export default {
         { who: 'you', title: 'Put Frontdesk on the Home Screen', text: 'Open the address that the Mac shows in Safari on the iPhone. Tap Share, then Add to Home Screen, then Add. Close Safari and open Frontdesk from its new icon, the bell.', see: 'Frontdesk asks for a code of 6 digits.' },
         { who: 'you', title: 'Type the code', text: 'Press Enter on the Mac. It shows a code. Type it on the phone and tap Pair.', see: 'Six letters on the phone, and six on the Mac.' },
         { who: 'you', title: 'Compare the letters yourself', text: 'Only if all six are the same: tap They match on the phone, then type `y` on the Mac. If they differ, tap They differ and type `n`: someone may be in between. Never let an agent do this step.', see: 'The Mac says "Done", and the phone shows its first page.' },
-        { who: 'you', title: 'Try it', text: 'Start herdr, go to a project in the folder you named, and start Claude Code there.', cmd: 'herdr\ncd ~/code/my-project\nclaude', see: 'The session is on the phone, under Sessions, within a few seconds.' },
+      ],
+    },
+    {
+      id: 'use-try', role: 'use', title: 'Try it with the sample project', steps: [
+        { who: 'you', title: 'Start a session', text: 'Start herdr first, then type the other two lines inside it. Claude Code asks whether you trust the folder: choose Yes.', cmd: 'herdr\ncd ~/frontdesk-test/hello\nclaude', see: 'The session is on the phone, under Sessions, within a few seconds.' },
+        { who: 'you', title: 'Make it ask you something', text: 'Type this to Claude, then leave the question on the Mac alone. If Claude makes the file without asking, press Shift+Tab until the line under the text box no longer says auto or accept edits, and ask for `hello-2.txt`.', cmd: 'Create a file hello.txt with one friendly line in it.', see: 'The question is on the phone, under Needs you, within about half a minute. A push follows. It can take 2 minutes while you are using the Mac.' },
+        { who: 'you', title: 'Answer from the phone', text: 'Tap Allow. Then ask for one more file and tap Deny, to see that too.', see: 'After Allow, Claude goes on by itself on the Mac, and the file is in `~/frontdesk-test/hello`. After Deny, there is no second file.' },
+        { who: 'you', title: 'Add your real projects, when you trust it', text: 'Run the setup again. At the folders, type the ones you want, with commas between them, for example `~/frontdesk-test, ~/code`. Press Enter at the two secrets to keep them, and type `y` when the test push arrives.', cmd: 'cd ~/frontdesk\nnode bin/frontdesk.mjs setup', see: 'Sessions in those folders show on the phone too.' },
       ],
     },
     {
@@ -81,7 +89,7 @@ export default {
         head: ['You see', 'What it means'], rows: [
           ['No push for a question', 'If you used the Mac in the last minute, a push waits 2 minutes. After that: is Bark allowed to notify, is a mute on, does a Focus block it?'],
           ['"Laptop offline" on the phone', 'The Mac sleeps, its lid is closed, or it has no network.'],
-          ['No sessions on the phone', 'The session is not in herdr, or its project is not in a folder you named. Run setup again to change the folders; Enter keeps the other answers.'],
+          ['No sessions on the phone', 'The session is not in herdr, or its project is not in a folder you named. Run setup again to change the folders; Enter keeps the two secrets.'],
           ['"You are in the browser"', 'Open Frontdesk from the bell on the Home Screen, not from Safari.'],
           ['"herdr cannot be reached"', 'Start herdr. If it is running, look at its version with `herdr --version`: Frontdesk was tested with 0.9.1.'],
           ['Anything else', 'Read the last lines of `~/.frontdesk/personal/broker.log`. It holds no keys, so you can show it to your host. It can name your projects.'],
@@ -98,7 +106,7 @@ export default {
       id: 'change-launchbox', role: 'change', title: 'LaunchBox', intro: 'LaunchBox runs Claude Code tasks on a schedule, with nobody watching. **It can run code on your Mac while you are away.** Nothing runs until you switch a project on yourself, with Touch ID.', steps: [
         { who: 'agent', title: 'Install it', cmd: 'cd ~/mydevelopment/LaunchBox\n./install.sh', see: '"launchbox running". From now on it starts at every login.' },
         { who: 'you', title: 'Open it', text: 'Always open it this way. A bookmark has no key and shows a warning.', cmd: 'node bin/launchbox.mjs open', see: 'The LaunchBox page in your browser. It may ask for Touch ID once, to approve its own limits.' },
-        { who: 'you', title: 'Let Frontdesk watch it', text: 'Run the setup again and press Enter for each answer you keep.', cmd: 'cd ~/mydevelopment/frontdesk\nnode bin/frontdesk.mjs setup', see: '"LaunchBox is on this Mac, so Frontdesk watches it too."' },
+        { who: 'you', title: 'Let Frontdesk watch it', text: 'Run the setup again. Press Enter for each answer you keep, and type `y` when the test push arrives.', cmd: 'cd ~/mydevelopment/frontdesk\nnode bin/frontdesk.mjs setup', see: '"LaunchBox is on this Mac, so Frontdesk watches it too."' },
         { who: 'you', title: 'Switch a project on, or leave it off', text: 'In LaunchBox, a project runs tasks only after you activate it. Never let an agent do this for you. To take LaunchBox off again: `./uninstall.sh` in its folder. That stops it and deletes its data and schedules. The folder with the code stays.' },
       ],
     },
@@ -136,6 +144,7 @@ export default {
       id: 'change-host', role: 'change', title: 'Give Frontdesk to someone else', intro: 'You are their host then. They get a relay, a page and an invite of their own, never yours: one relay serves one Mac and one phone, and your page answers your sessions.', steps: [
         { who: 'you', title: 'Make their relay and invite', text: 'They need a name that points at your server and an address for their page. `jane` is one short word for the person.', cmd: 'deploy/guest.sh my-server jane jane-relay.example.org https://jane-page.example.org', see: 'The place of their invite: `~/.frontdesk/invites/jane.txt`.' },
         { who: 'you', title: 'Put up their page', cmd: 'deploy/page.sh https://jane-relay.example.org ~/Desktop/jane-page' },
+        { who: 'you', title: 'Put up the demo, if they want a look first', text: 'It is the real phone page with made-up sessions, as a phone and as a laptop. Upload it to one more address of its own, never the address of a real page. Make it again whenever you change the phone page.', cmd: 'deploy/demo.sh ~/Desktop/frontdesk-demo' },
         { who: 'you', title: 'Give them three things', text: 'Access to the code on GitHub, their invite in a private message, and this guide.' },
         { who: 'you', title: 'To end it', text: 'This removes their relay, its data and the invite. Yours stays as it is.', cmd: 'deploy/guest.sh --remove my-server jane' },
       ],
