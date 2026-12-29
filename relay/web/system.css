@@ -108,42 +108,43 @@
 /* ================================================================ Dark theme =
    Opt-in: <html data-theme="dark">. Never follows prefers-color-scheme on its own --
    a mockup of a light product must not turn dark because the viewer's OS is.
-   The night version of the Morning colours; same one-hue-one-job rules. Every
+   The night version of the Morning colours on neutral dark greys (owner, 2026-12-29; it
+   was navy); same one-hue-one-job rules. Every
    text token measures >= 4.5:1 on all four surfaces. The fills are light here,
    so --on-fill is dark: it does not suit --deg-3 / --deg-4 (the phone page has
    no pills). */
 [data-theme="dark"] {
   color-scheme: dark;
-  --page:      #131B2E;
-  --surface:   #1C263D;
-  --surface-2: #243049;
-  --surface-3: #2E3A56;
+  --page:      #0E0E11;
+  --surface:   #17171B;
+  --surface-2: #1D1D22;
+  --surface-3: #27272E;
 
   --ink:   #FBF1E4;
-  --ink-2: #B9BFCE;
-  --ink-3: #B9BFCE;
+  --ink-2: #B4B4BC;
+  --ink-3: #B4B4BC;
 
-  --line:   #33405C;
-  --line-2: #2B3751;
+  --line:   #2C2C33;
+  --line-2: #232329;
 
   --info:      #9DB7FF;   /* links, in-progress -- text use */
   --info-ink:  #B5C9FF;
-  --info-wash: #2A3857;
+  --info-wash: #22283A;
   --info-fill: #9DB7FF;   /* primary fill, with --on-fill text */
   --info-fill-hover: #B5C9FF;
-  --on-fill:   #131B2E;
+  --on-fill:   #0E0E11;
 
   --bad:       #FF8E8E;
-  --bad-wash:  #45303A;
+  --bad-wash:  #35211F;
   --warn:      #F5BE6B;
-  --warn-wash: #43382F;
+  --warn-wash: #33291A;
   --warn-fill: #F5BE6B;   /* dark --warn is already bright enough as a fill */
   --ok:        #74D6A0;
-  --ok-wash:   #22403F;
-  --muted:      #B9BFCE;
-  --muted-wash: #2E3A56;
+  --ok-wash:   #1B3026;
+  --muted:      #B4B4BC;
+  --muted-wash: #27272E;
 
-  --alert:     #4A3A2C;
+  --alert:     #3B2E22;
   --alert-ink: #FBF1E4;
 
   --sun:   #FFD27A;
@@ -172,10 +173,10 @@
   --warn-ink:    #F5BE6B;
   --ok-edge:     #3F6F62;
   --deg-2-edge:  rgba(212, 167, 44, .30);
-  --line-strong: #52607E;
-  --line-dash:   #52607E;
-  --control-edge:#6C7894;
-  --muted-edge:  #B9BFCE;
+  --line-strong: #4A4A54;
+  --line-dash:   #4A4A54;
+  --control-edge:#74747F;
+  --muted-edge:  #B4B4BC;
   --rail-muted:  rgba(255, 255, 255, .22);
   --dash:        #8B8B94;
   --seg-none:    #3A3A42;

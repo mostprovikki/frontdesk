@@ -97,6 +97,7 @@ test('every text token has a contrast of 4.5 or more on the page and its surface
 });
 
 // Part 1 of phone.css in the LaunchBox v3 design, copied: the other repo is not there on another machine.
+// The dark greys are the owner's choice of 2026-12-29, in place of the design's navy.
 const MORNING = {
   light: {
     '--page': '#FFF3E6', '--surface': '#FFFFFF', '--surface-2': '#FFF9F2', '--surface-3': '#FBE7D1',
@@ -112,17 +113,17 @@ const MORNING = {
     '--sky-0': '#16264A', '--sky-1': '#2F5480', '--sky-2': '#8FA9BE', '--sky-3': '#F5C893', '--sky-4': '#FFE2B0', '--sky-5': '#CBE4F4',
   },
   dark: {
-    '--page': '#131B2E', '--surface': '#1C263D', '--surface-2': '#243049', '--surface-3': '#2E3A56',
-    '--ink': '#FBF1E4', '--ink-2': '#B9BFCE', '--ink-3': '#B9BFCE',
-    '--line': '#33405C', '--line-2': '#2B3751', '--line-strong': '#52607E', '--control-edge': '#6C7894', '--line-dash': '#52607E',
-    '--info': '#9DB7FF', '--info-ink': '#B5C9FF', '--info-fill': '#9DB7FF', '--info-fill-hover': '#B5C9FF', '--on-fill': '#131B2E',
-    '--info-wash': '#2A3857', '--info-edge': '#52669B', '--info-ring': 'rgba(157,183,255,.38)',
-    '--bad': '#FF8E8E', '--bad-wash': '#45303A', '--bad-edge': '#8B4C57',
-    '--warn': '#F5BE6B', '--warn-ink': '#F5BE6B', '--warn-wash': '#43382F', '--warn-fill': '#F5BE6B', '--warn-edge': '#7E6440',
-    '--ok': '#74D6A0', '--ok-wash': '#22403F', '--ok-edge': '#3F6F62',
-    '--muted': '#B9BFCE', '--muted-wash': '#2E3A56', '--muted-edge': '#B9BFCE',
+    '--page': '#0E0E11', '--surface': '#17171B', '--surface-2': '#1D1D22', '--surface-3': '#27272E',
+    '--ink': '#FBF1E4', '--ink-2': '#B4B4BC', '--ink-3': '#B4B4BC',
+    '--line': '#2C2C33', '--line-2': '#232329', '--line-strong': '#4A4A54', '--control-edge': '#74747F', '--line-dash': '#4A4A54',
+    '--info': '#9DB7FF', '--info-ink': '#B5C9FF', '--info-fill': '#9DB7FF', '--info-fill-hover': '#B5C9FF', '--on-fill': '#0E0E11',
+    '--info-wash': '#22283A', '--info-edge': '#52669B', '--info-ring': 'rgba(157,183,255,.38)',
+    '--bad': '#FF8E8E', '--bad-wash': '#35211F', '--bad-edge': '#8B4C57',
+    '--warn': '#F5BE6B', '--warn-ink': '#F5BE6B', '--warn-wash': '#33291A', '--warn-fill': '#F5BE6B', '--warn-edge': '#7E6440',
+    '--ok': '#74D6A0', '--ok-wash': '#1B3026', '--ok-edge': '#3F6F62',
+    '--muted': '#B4B4BC', '--muted-wash': '#27272E', '--muted-edge': '#B4B4BC',
     '--shadow-1': '0 14px 34px -16px rgba(0,0,0,.6)',
-    '--alert': '#4A3A2C', '--alert-ink': '#FBF1E4', '--sun': '#FFD27A',
+    '--alert': '#3B2E22', '--alert-ink': '#FBF1E4', '--sun': '#FFD27A',
     '--sky-0': '#162444', '--sky-1': '#2A4871', '--sky-2': '#718A9F', '--sky-3': '#BFA17B', '--sky-4': '#C7B391', '--sky-5': '#9FB4C4',
   },
 };
