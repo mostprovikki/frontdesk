@@ -17,8 +17,9 @@
 // pairing requests and perMin for the rest. A request with a good token counts for its box, so
 // people behind one address do not use up each other's; any other counts for its address. The
 // host's broker is never limited. "queueMax" caps the answers that wait for a broker, "peopleMax"
-// the guests, "addressMax" the addresses remembered at one time (10,000; past it the one seen
-// longest ago is forgotten, a box never). Over a limit, 429.
+// the guests, "addressMax" the counts kept for addresses at one time (10,000; one address has
+// up to two, pairing and the rest; past it the one seen longest ago goes, a box's never). Over a
+// limit, 429. This bounds the memory: a sender with many addresses is still not limited.
 // With "trustProxy" true the client address is the one the proxy puts in X-Forwarded-For.
 // The port is FRONTDESK_RELAY_PORT, else "port" in the config, else 43000 (the scratch
 // block of the port registry). A busy port is an error: the relay never moves to another one.
