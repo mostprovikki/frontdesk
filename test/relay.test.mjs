@@ -466,6 +466,18 @@ test('a limited address does not slow another one', async (t) => {
   assert.equal((await fetchCode('192.0.2.2')).status, 410);
 });
 
+test('addresses are remembered up to a cap: the one seen longest ago goes, a box never does', async (t) => {
+  const r = await start({ now: () => 1_000_000, trustProxy: true, addressMax: 3, rate: { pairPerMin: 9, perMin: 1 } }); t.after(r.stop);
+  const state = async (a, token = 'wrong') => (await r.call('GET', '/api/state', { token, headers: from(a) })).status;
+  assert.deepEqual([await state('192.0.2.1', PHONE), await state('192.0.2.1', PHONE)], [200, 429]);
+  for (const n of [1, 2, 3]) assert.equal(await state(`192.0.2.${n}`), 401);
+  assert.equal(await state('192.0.2.1'), 429, 'three fit; and this one is now the last seen');
+  assert.equal(await state('192.0.2.4'), 401, 'a new one still comes in');
+  assert.equal(await state('192.0.2.1'), 429, 'an address that keeps coming stays limited');
+  assert.equal(await state('192.0.2.2'), 401, 'the one seen longest ago was forgotten');
+  assert.equal(await state('192.0.2.1', PHONE), 429, 'no number of addresses frees a box');
+});
+
 test('the address comes from the proxy header only when trustProxy is on', async (t) => {
   const seen = async (opts) => {
     const r = await start({ now: () => 1_000_000, rate: { pairPerMin: 1, perMin: 1 }, ...opts }); t.after(r.stop);

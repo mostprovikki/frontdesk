@@ -17,7 +17,8 @@
 // pairing requests and perMin for the rest. A request with a good token counts for its box, so
 // people behind one address do not use up each other's; any other counts for its address. The
 // host's broker is never limited. "queueMax" caps the answers that wait for a broker, "peopleMax"
-// the guests. Over a limit, 429.
+// the guests, "addressMax" the addresses remembered at one time (10,000; past it the one seen
+// longest ago is forgotten, a box never). Over a limit, 429.
 // With "trustProxy" true the client address is the one the proxy puts in X-Forwarded-For.
 // The port is FRONTDESK_RELAY_PORT, else "port" in the config, else 43000 (the scratch
 // block of the port registry). A busy port is an error: the relay never moves to another one.
@@ -44,12 +45,12 @@ export function createRelay({
   phoneToken: configPhoneToken, brokerToken, dataFile: hostFile = null,
   pollMaxMs = 25_000, pairTtlMs = 10 * 60_000,
   now = () => Date.now(), allowOrigin = '',
-  rate: { pairPerMin = 20, perMin = 300 } = {}, queueMax = 100, peopleMax = 50, trustProxy = false,
+  rate: { pairPerMin = 20, perMin = 300 } = {}, queueMax = 100, peopleMax = 50, addressMax = 10_000, trustProxy = false,
 } = {}) {
   if (!configPhoneToken || !brokerToken) throw new Error('relay: phoneToken and brokerToken are required');
   if (configPhoneToken === brokerToken) throw new Error('relay: the two tokens must differ');
   // A limit that is not a number would compare false and so limit nothing.
-  for (const [name, v] of Object.entries({ pairPerMin, perMin, queueMax, peopleMax })) {
+  for (const [name, v] of Object.entries({ pairPerMin, perMin, queueMax, peopleMax, addressMax })) {
     if (!Number.isInteger(v) || v < 1) throw new Error(`relay: ${name} must be a whole number above 0`);
   }
   // Each pairing under way needs two digits of its own, and there are 100 of them.
@@ -61,8 +62,9 @@ export function createRelay({
   const bearer = (req) => (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1] || '';
 
   // Requests counted in one window for each box or address. Ended windows are forgotten once a
-  // window, so the map holds only what was seen lately.
-  const windows = new Map(); // "kind who" -> { from, count }
+  // window, so the maps hold only what was seen lately. Anyone can add an address, so those are
+  // apart and have a cap; the boxes are few.
+  const boxWindows = new Map(), addressWindows = new Map(); // "kind who" -> { from, count }
   let sweptAt = now();
   const ended = (w, t) => t - w.from >= WINDOW_MS || t < w.from;
   const addressOf = (req) => {
@@ -71,15 +73,17 @@ export function createRelay({
     return forwarded.slice(0, 64) || req.socket.remoteAddress || '';
   };
   // Counts the request. Gives 0 when it may go on, else the seconds until it may come again.
-  function overLimit(who, pairingRequest) {
+  function overLimit(windows, who, pairingRequest) {
     const t = now();
     if (t - sweptAt >= WINDOW_MS || t < sweptAt) {
-      for (const [k, w] of windows) if (ended(w, t)) windows.delete(k);
+      for (const map of [boxWindows, addressWindows]) for (const [k, w] of map) if (ended(w, t)) map.delete(k);
       sweptAt = t;
     }
     const key = `${pairingRequest ? 'pair' : 'other'} ${who}`;
     let w = windows.get(key);
-    if (!w || ended(w, t)) windows.set(key, w = { from: t, count: 0 });
+    if (!w || ended(w, t)) w = { from: t, count: 0 };
+    windows.delete(key); windows.set(key, w); // the last one seen is at the end
+    if (addressWindows.size > addressMax) addressWindows.delete(addressWindows.keys().next().value);
     w.count += 1;
     return w.count > (pairingRequest ? pairPerMin : perMin) ? Math.ceil((w.from + WINDOW_MS - t) / 1000) : 0;
   }
@@ -400,7 +404,9 @@ export function createRelay({
       // The host's broker is never limited, so its poll and snapshot cannot be starved.
       // A wrong token is counted like anything else, for its address.
       if (!(who === HOST && p.startsWith('/b/'))) {
-        const seconds = overLimit(who === null ? `address ${addressOf(req)}` : `${p.startsWith('/b/') ? 'broker' : 'phone'} ${who}`, m !== 'OPTIONS' && PAIR_ROUTES.has(p));
+        const pairing = m !== 'OPTIONS' && PAIR_ROUTES.has(p);
+        const seconds = who === null ? overLimit(addressWindows, addressOf(req), pairing)
+          : overLimit(boxWindows, `${p.startsWith('/b/') ? 'broker' : 'phone'} ${who}`, pairing);
         if (seconds) return tooMany(req, res, seconds, 'too many requests');
       }
       if (origin !== undefined) {
@@ -490,7 +496,7 @@ function main() {
   const port = Number(process.env.FRONTDESK_RELAY_PORT) || Number(cfg.port) || 43000;
   const dataFile = configFile ? path.join(path.dirname(configFile), 'relay.json') : path.join(HERE, 'data', 'relay.json');
   const relay = createRelay({ phoneToken: cfg.phoneToken, brokerToken: cfg.brokerToken, dataFile, allowOrigin: cfg.allowOrigin,
-    rate: cfg.rate, queueMax: cfg.queueMax, peopleMax: cfg.peopleMax, trustProxy: cfg.trustProxy === true });
+    rate: cfg.rate, queueMax: cfg.queueMax, peopleMax: cfg.peopleMax, addressMax: cfg.addressMax, trustProxy: cfg.trustProxy === true });
   relay.server.on('error', (e) => {
     if (e.code === 'EADDRINUSE') console.error(`relay: port ${port} is busy. Find the owner with: lsof -nP -iTCP:${port} -sTCP:LISTEN . The relay does not move to another port.`);
     else console.error(`relay: ${e.message}`);
