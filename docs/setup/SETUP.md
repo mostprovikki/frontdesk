@@ -17,6 +17,18 @@ Frontdesk connects your phone to a program that runs commands on your Mac. Know 
 - **It keeps running.** Frontdesk starts by itself at every login, until you take it off.
 - **It is a personal project.** There is no warranty and no support desk. On a work Mac, or with work code, ask first whether you are allowed to use it.
 
+### Shared, or your own
+
+There are two ways to use Frontdesk, with the same code. An invite puts you on a relay that you share with other people. You can also run everything yourself. You can start with the first and move later: you pair the phone again.
+
+|  | Your host's relay, by invite | Your own |
+|---|---|---|
+| Who is on it | Your host, and up to 50 people they invited. Each has a mailbox of their own, and no guest can open or list another one. | You, and nobody you did not invite. |
+| Who could read your sessions | The relay cannot. Your host could, by changing the phone page or the code: you trust them, not only the lock. | Nobody else through Frontdesk, as long as your server, your page and your copy of the code are yours alone. |
+| What the host can see | The name on your invite, when your Mac last reported, your internet address, and how large your messages are. | There is no other host. |
+| What you need | An invite. | A server with Docker, two names for it, and a static host for the page. One part, `vps-edge`, is not public: ask your host for access to it. See "A server of your own" below. |
+| How it ends | Your host can end it at any time: your mailbox is deleted. You can leave at any time too: see "Take it off" below. | When you switch it off. |
+
 ### What you need
 
 - **A Mac and an iPhone.** There is no version for Windows, Linux or Android. One Mac goes with one phone. While the Mac sleeps or its lid is closed, nothing arrives.

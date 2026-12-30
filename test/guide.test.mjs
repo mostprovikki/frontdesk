@@ -52,6 +52,13 @@ test('the warning comes first, and an agent is never given a secret or the lette
   }
 });
 
+test('before any install, both files say that the relay is shared, what the host could do, and that you can run your own', async () => {
+  for (const text of Object.values(await build())) {
+    const before = text.slice(0, text.indexOf('brew install'));
+    for (const said of ['a relay that you share with other people', 'Your host could, by changing the phone page or the code', 'A server with Docker', 'Nobody else through Frontdesk']) assert.ok(before.includes(said), said);
+  }
+});
+
 test('the page is one file that asks nothing of the network, and names no real host', async () => {
   const { 'docs/setup/setup.html': html, 'docs/setup/SETUP.md': md } = await build();
   assert.doesNotMatch(html, /<(?:script|link|img|iframe)[^>]+(?:src|href)=|@import|url\(\s*['"]?https?:/);
