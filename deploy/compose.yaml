@@ -1,4 +1,4 @@
-# Two services, and neither publishes a port. The server's shared Caddy (the repo vps-edge;
+# Two services, and neither publishes a port. The server's shared Caddy (docs/setup/own-server.md;
 # ~/edge on the server) holds 80 and 443 and reaches them on the network "edge", under names that
 # start with "frontdesk-". The bark prefix comes from ~/frontdesk/.env, written by deploy.sh;
 # image names from versions.env.

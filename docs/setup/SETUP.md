@@ -26,7 +26,7 @@ There are two ways to use Frontdesk, with the same code. An invite puts you on a
 | Who is on it | Your host, and up to 50 people they invited. Each has a mailbox of their own, and no guest can open or list another one. | You, and nobody you did not invite. |
 | Who could read your sessions | The relay cannot. Your host could, by changing the phone page or the code: you trust them, not only the lock. | Nobody else through Frontdesk, as long as your server, your page and your copy of the code are yours alone. |
 | What the host can see | The name on your invite, when your Mac last reported, your internet address, and how large your messages are. | There is no other host. |
-| What you need | An invite. | A server with Docker, two names for it, and a static host for the page. One part, `vps-edge`, is not public: ask your host for access to it. See "A server of your own" below. |
+| What you need | An invite. | A server with Docker, two names for it, and a static host for the page. See "A server of your own" below. |
 | How it ends | Your host can end it at any time: your mailbox is deleted. You can leave at any time too: see "Take it off" below. | When you switch it off. |
 
 ### What you need
@@ -199,16 +199,15 @@ First do everything in "I want to use it", with one change: put the code in `~/m
 
    You should see: v26 or newer.
 
-2. **[Agent] Get the other apps.** LaunchBox is public. `vps-edge` and `ai-skills` are not: your host must give your GitHub account access to them.
+2. **[Agent] Get the other apps.** LaunchBox is public. `ai-skills` is not: your host must give your GitHub account access to it.
 
    ```bash
    cd ~/mydevelopment
    gh repo clone mostprovikki/LaunchBox
-   gh repo clone mostprovikki/vps-edge
    gh repo clone mostprovikki/ai-skills skills
    ```
 
-   You should see: Four folders side by side: `frontdesk`, `LaunchBox`, `vps-edge`, `skills`.
+   You should see: Three folders side by side: `frontdesk`, `LaunchBox`, `skills`.
 
 ### LaunchBox
 
@@ -264,14 +263,13 @@ Run them once before you change anything, so you know they pass on your Mac.
 
    You should see: "all checks passed", after about 3 minutes. The pictures are in `shots/`.
 
-9. **[Agent] LaunchBox and the server.**
+9. **[Agent] LaunchBox.**
 
    ```bash
    cd ~/mydevelopment/LaunchBox && npm install && npm test
-   cd ~/mydevelopment/vps-edge && npm test
    ```
 
-   You should see: No failure in either.
+   You should see: No failure.
 
 ### Make a change
 
@@ -304,14 +302,9 @@ Rules that must hold:
 
 ### A server of your own
 
-Only if you do not want to use your host's relay, or want to be a host yourself. You need a server with Docker and with ports 80 and 443 open, a name for the relay and one for pushes that both point at it, and a static host with https for the phone page. In the commands, replace `my-server` (its ssh name) and the `example.org` names.
+Only if you do not want to use your host's relay, or want to be a host yourself. You need a server with Docker and with ports 80 and 443 open, a name for the relay and one for pushes that both point at it, and a static host with https for the phone page. In the commands, replace `my-server` (its ssh name) and the `example.org` names. The code from "I want to use it" is enough: then your folder is `~/frontdesk`.
 
-14. **[You] Set up the web server that all apps share.**
-
-   ```bash
-   cd ~/mydevelopment/vps-edge
-   ./edge.sh my-server
-   ```
+14. **[You] Set up a web server on it.** It gives the relay its https address. Yours can be any: `docs/setup/own-server.md` says what it must do, and has a small example to start from.
 
 15. **[You] Put the relay on it.**
 

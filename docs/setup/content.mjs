@@ -26,7 +26,7 @@ export default {
         ['Who is on it', 'Your host, and up to 50 people they invited. Each has a mailbox of their own, and no guest can open or list another one.', 'You, and nobody you did not invite.'],
         ['Who could read your sessions', 'The relay cannot. Your host could, by changing the phone page or the code: you trust them, not only the lock.', 'Nobody else through Frontdesk, as long as your server, your page and your copy of the code are yours alone.'],
         ['What the host can see', 'The name on your invite, when your Mac last reported, your internet address, and how large your messages are.', 'There is no other host.'],
-        ['What you need', 'An invite.', 'A server with Docker, two names for it, and a static host for the page. One part, `vps-edge`, is not public: ask your host for access to it. See "A server of your own" below.'],
+        ['What you need', 'An invite.', 'A server with Docker, two names for it, and a static host for the page. See "A server of your own" below.'],
         ['How it ends', 'Your host can end it at any time: your mailbox is deleted. You can leave at any time too: see "Take it off" below.', 'When you switch it off.'],
       ],
     },
@@ -113,7 +113,7 @@ export default {
     {
       id: 'change-tools', role: 'change', title: 'The tools and the code', intro: 'First do everything in "I want to use it", with one change: put the code in `~/mydevelopment/frontdesk`, not in `~/frontdesk`. The page checks look for the tools beside it.', steps: [
         { who: 'agent', title: 'Add the tools', text: 'LaunchBox needs Node 26 or newer. Its Touch ID helper is built on your Mac, with Apple\'s command line tools. `bd` keeps the list of tasks. If the first command says the tools are already installed, that is fine.', cmd: 'xcode-select --install\nbrew install beads\nnode --version', see: 'v26 or newer.' },
-        { who: 'agent', title: 'Get the other apps', text: 'LaunchBox is public. `vps-edge` and `ai-skills` are not: your host must give your GitHub account access to them.', cmd: `cd ~/mydevelopment\ngh repo clone ${REPO}/LaunchBox\ngh repo clone ${REPO}/vps-edge\ngh repo clone ${REPO}/ai-skills skills`, see: 'Four folders side by side: `frontdesk`, `LaunchBox`, `vps-edge`, `skills`.' },
+        { who: 'agent', title: 'Get the other apps', text: 'LaunchBox is public. `ai-skills` is not: your host must give your GitHub account access to it.', cmd: `cd ~/mydevelopment\ngh repo clone ${REPO}/LaunchBox\ngh repo clone ${REPO}/ai-skills skills`, see: 'Three folders side by side: `frontdesk`, `LaunchBox`, `skills`.' },
       ],
     },
     {
@@ -128,7 +128,7 @@ export default {
       id: 'change-tests', role: 'change', title: 'The tests', intro: 'Run them once before you change anything, so you know they pass on your Mac.', steps: [
         { who: 'agent', title: 'Frontdesk', cmd: 'cd ~/mydevelopment/frontdesk\nnpm test', see: '`fail 0`, after about a minute.' },
         { who: 'agent', title: 'The phone page, in a real browser engine', text: 'The browser comes from the `skills` folder. Leave the lid open: a sleeping Mac makes a check fail.', cmd: 'cd ~/mydevelopment/skills && npm install && npx playwright install webkit\ncd ~/mydevelopment/frontdesk && node scripts/ui-check.mjs', see: '"all checks passed", after about 3 minutes. The pictures are in `shots/`.' },
-        { who: 'agent', title: 'LaunchBox and the server', cmd: 'cd ~/mydevelopment/LaunchBox && npm install && npm test\ncd ~/mydevelopment/vps-edge && npm test', see: 'No failure in either.' },
+        { who: 'agent', title: 'LaunchBox', cmd: 'cd ~/mydevelopment/LaunchBox && npm install && npm test', see: 'No failure.' },
       ],
     },
     {
@@ -147,8 +147,8 @@ export default {
       ],
     },
     {
-      id: 'change-server', role: 'change', title: 'A server of your own', intro: 'Only if you do not want to use your host\'s relay, or want to be a host yourself. You need a server with Docker and with ports 80 and 443 open, a name for the relay and one for pushes that both point at it, and a static host with https for the phone page. In the commands, replace `my-server` (its ssh name) and the `example.org` names.', steps: [
-        { who: 'you', title: 'Set up the web server that all apps share', cmd: 'cd ~/mydevelopment/vps-edge\n./edge.sh my-server' },
+      id: 'change-server', role: 'change', title: 'A server of your own', intro: 'Only if you do not want to use your host\'s relay, or want to be a host yourself. You need a server with Docker and with ports 80 and 443 open, a name for the relay and one for pushes that both point at it, and a static host with https for the phone page. In the commands, replace `my-server` (its ssh name) and the `example.org` names. The code from "I want to use it" is enough: then your folder is `~/frontdesk`.', steps: [
+        { who: 'you', title: 'Set up a web server on it', text: 'It gives the relay its https address. Yours can be any: `docs/setup/own-server.md` says what it must do, and has a small example to start from.' },
         { who: 'you', title: 'Put the relay on it', cmd: 'cd ~/mydevelopment/frontdesk\ndeploy/deploy.sh my-server relay.example.org push.example.org https://page.example.org\ndeploy/token.sh my-server', see: '"the relay answers over https".' },
         { who: 'you', title: 'Put the phone page on the static host', text: 'Upload everything in the folder that this makes. Use an address that serves nothing else: another page there could use the phone\'s keys.', cmd: 'deploy/page.sh https://relay.example.org ~/Desktop/frontdesk-page' },
         { who: 'you', title: 'Finish by the sheet', text: 'Your own push server, the pairing and 20 checks on the phone are in `docs/phone-test-sheet.md`.' },

@@ -8,8 +8,8 @@ Use dummy text only until check 3 (the marker) has passed.
 
 ## You need
 
-- The VPS: its SSH host, with Docker installed and the server's shared Caddy set up. That is
-  done once for the server, from the `vps-edge` repo: `edge.sh <ssh host>`.
+- The VPS: its SSH host, with Docker installed and its web server set up. That is
+  done once for the server: `docs/setup/own-server.md`.
 - Two host names that point at it: one for the relay, one for pushes.
 - The static host for the page, under your own account. Its address is the **page origin**
   (`https://page.example.org`, scheme and host only). **Use a host name that serves nothing

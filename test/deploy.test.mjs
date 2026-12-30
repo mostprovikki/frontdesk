@@ -331,6 +331,47 @@ test('deploy.sh fills the site in on the server and gives it to add-site', () =>
   assert.equal(half.log('add-site.input'), '', 'add-site was not called');
 });
 
+// The guide's own example, run as written: what it makes must be what deploy.sh asks for.
+test('the web server example of own-server.md takes the site that deploy.sh sends, and puts the old one back when Caddy refuses', () => {
+  const doc = read('docs/setup/own-server.md');
+  const example = /## A small example[\s\S]*?```bash\n([\s\S]*?)\n```/.exec(doc)[1];
+  const f = serverFixture({ addSite: false, network: 1 });
+  const env = { ...f.env, FAKE_RELOAD: '0' };
+  writeFileSync(join(f.dir, 'bin', 'docker'), '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$FAKE/docker.log"\ncase "$*" in "network inspect"*) exit "$FAKE_NETWORK" ;; *"caddy reload"*) exit "$FAKE_RELOAD" ;; esac\nexit 0\n');
+  const made = sh(['-c', example], { env });
+  assert.equal(made.status, 0, made.stderr);
+  assert.match(f.log('docker.log'), /^network create edge$/m);
+  assert.match(f.log('docker.log'), /^compose up -d$/m);
+  const edge = join(f.home, 'edge'), installed = join(edge, 'sites', 'frontdesk.caddy');
+  assert.equal(readFileSync(join(edge, 'Caddyfile'), 'utf8').trim(), 'import sites/*.caddy');
+  // The network and the container's name are the ones the deploy and check.sh look for.
+  assert.match(readFileSync(join(edge, 'compose.yaml'), 'utf8'), /^name: edge\nservices:\n {2}caddy:\n[\s\S]*networks:\n {2}edge:\n {4}external: true$/m);
+
+  writeFileSync(join(f.home, 'frontdesk', 'deploy', 'site.caddy'), read('deploy/site.caddy'));
+  const send = (prefix, reload) => {
+    writeFileSync(join(f.home, 'frontdesk', '.env'), `RELAY_NAME=relay.example.org\nPUSH_NAME=push.example.org\nBARK_PREFIX=${prefix}\n`);
+    return sh(['-c', 'source deploy/deploy.sh; send_site "$1"', 'x', 'vps.example.org'], { env: { ...env, FAKE_RELOAD: reload } }).status;
+  };
+  assert.notEqual(send('00first00', '1'), 0);
+  assert.deepEqual(readdirSync(join(edge, 'sites')), [], 'a refused first site leaves nothing behind');
+  assert.equal(send('0123abcd', '0'), 0);
+  assert.match(readFileSync(installed, 'utf8'), /path \/0123abcd /);
+  assert.notEqual(send('4567cdef', '1'), 0);
+  assert.match(readFileSync(installed, 'utf8'), /path \/0123abcd /, 'the site from before is back');
+  assert.deepEqual(readdirSync(join(edge, 'sites')), ['frontdesk.caddy']);
+  assert.equal(statSync(installed).mode & 0o077, 0, 'the site holds the secret path');
+});
+
+test('own-server.md names the containers, the ports and the header that the relay really uses', () => {
+  const doc = read('docs/setup/own-server.md'), site = read('deploy/site.caddy'), compose = read('deploy/compose.yaml');
+  for (const [, host, port] of site.matchAll(/reverse_proxy (frontdesk-[a-z]+):(\d+)/g)) {
+    assert.ok(doc.includes(`${host}:${port}`), host); assert.ok(compose.includes(`- ${host}\n`), host);
+  }
+  assert.match(doc, /X-Forwarded-For/); assert.match(read('relay/relay.mjs'), /x-forwarded-for/);
+  const wait = Number(/pollMaxMs = ([\d_]+)/.exec(read('relay/relay.mjs'))[1].replace('_', '')) / 1000;
+  assert.ok(Number(/for at least (\d+) seconds/.exec(doc)[1]) > wait);
+});
+
 // A stand-in for ssh: it records its arguments and its input, and answers from a file.
 const TOKEN = 'b'.repeat(32);
 function tokenFixture(answer, exit = 0) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ships relay/ and deploy/ (tracked files only) to the server, starts the two services, and gives
-# their site file to the server's shared Caddy (the repo vps-edge; ~/edge on the server).
+# their site file to the server's shared Caddy (docs/setup/own-server.md; ~/edge on the server).
 # usage: deploy.sh <ssh host> <relay name> <push name> <page origin>
 # Run again to update. Docker is never installed here.
 set -euo pipefail
@@ -26,8 +26,8 @@ merge_config() { node -e "$MERGE_JS" "$1" "$2"; }
 PREFLIGHT='
 command -v docker >/dev/null 2>&1 || { echo "Docker is not installed on the server. Install it yourself, then run this again." >&2; exit 10; }
 docker compose version >/dev/null 2>&1 || { echo "The docker compose plugin is missing on the server." >&2; exit 10; }
-[ -x "$HOME/edge/add-site" ] || { echo "The shared Caddy is not set up on the server: ~/edge/add-site is missing. Set it up first (edge.sh in the vps-edge repo), then run this again." >&2; exit 12; }
-docker network inspect edge >/dev/null 2>&1 || { echo "The shared Caddy is not set up on the server: the network edge is missing. Set it up first (edge.sh in the vps-edge repo), then run this again." >&2; exit 12; }
+[ -x "$HOME/edge/add-site" ] || { echo "The shared Caddy is not set up on the server: ~/edge/add-site is missing. Set it up first (docs/setup/own-server.md), then run this again." >&2; exit 12; }
+docker network inspect edge >/dev/null 2>&1 || { echo "The shared Caddy is not set up on the server: the network edge is missing. Set it up first (docs/setup/own-server.md), then run this again." >&2; exit 12; }
 '
 
 # Runs on the server, where the bark prefix lives: fills the three names into the site file and

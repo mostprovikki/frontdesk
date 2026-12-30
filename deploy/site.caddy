@@ -1,4 +1,4 @@
-# Frontdesk's two sites, for the server's shared Caddy (the repo vps-edge; ~/edge on the server).
+# Frontdesk's two sites, for the server's shared Caddy (docs/setup/own-server.md; ~/edge on the server).
 # deploy.sh fills the three placeholders in on the server, where the bark prefix lives, and gives
 # the file to ~/edge/add-site frontdesk. The shared Caddy knows nothing of this app's environment.
 # Caddy logs request lines only, never request bodies, and only for the relay's site.
